@@ -453,7 +453,7 @@ FROM
 	
 
 -- Findings: 
--- Excluding hourmin reduced the distinct record count from 11,618,821 to 111, 612,501.
+-- Excluding hourmin reduced the distinct record count from 11,618,821 to 11,612,501.
 -- 6320 (90.34%) of the 6,996 repeated combinations differ exclusively in hourmin. 
 -- The 676 remaining combinations differ in atleast one attribute. 
 
@@ -866,7 +866,7 @@ SELECT
 		WHERE is_rand NOT IN (0,1)
 	)AS invalid_is_rand
 FROM
-	interactions
+	interactions;
 
 -- Findings:
 
@@ -918,7 +918,7 @@ SELECT
 		watch_time_exceeding_video_duration * 100.0 / total_records, 2
 	)AS watch_time_exceeding_video_duration_pct
 FROM
-	satisfied_watchtime_video_duration
+	satisfied_watchtime_video_duration;
 
 
 -- Findings: 
