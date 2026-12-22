@@ -300,4 +300,78 @@ FROM
 
 -- Use timestamp- derived temporal attributes for chronological sequencing and daily exposure analysis.
 -- Adopy April 8 through May 7, 2022, as the primary observation window to reduce potential bias associated with incomplete boundary days. 
--- Preserve all records in the standardized view. Apply the observation window during analytical dataset preparation. 		
+-- Preserve all records in the standardized view. Apply the observation window during analytical dataset preparation. 
+
+
+-- ============================================================================================================
+-- 3. Identifying and flagging conflicting interaction records
+-- ============================================================================================================
+
+-- Objective
+
+-- Identify interaction records containing conflicting attributes within identical user-video-timestamp combinations. 
+
+-- Rationale
+
+-- Previous validation identified 154 condlicting combinations involving 308 records after deduplication
+-- Flagging these records enables separate treatement during exposure sequencing and engagement analysis while 
+-- preserving the original interaction information.
+
+-- 3.1 Creating a conflict indicator 
+CREATE OR REPLACE VIEW interactions_flagged AS
+WITH interaction_counts AS(
+	SELECT 
+		*,
+		COUNT(*) OVER(
+			PARTITION BY user_id, video_id, time_ms
+		) AS records_per_combination
+	FROM
+		interactions_standardized
+)
+
+SELECT 
+	*,
+	CASE
+	WHEN records_per_combination > 1 
+		THEN 1
+	ELSE 0
+		END AS is_conflicting
+FROM
+	interaction_counts;
+	
+-- 3.2 Validating the conflict indicator 
+
+-- Has the conflict indicator correctly classified conflicting and non-conflicting interaction records?
+
+SELECT 
+	records_per_combination,
+	is_conflicting,
+	COUNT(*) AS 
+		total_records
+FROM
+	interactions_flagged
+GROUP BY 
+	is_conflicting,
+	records_per_combination
+ORDER BY
+	records_per_combination; 
+
+-- The conflict indicator correctly classified all 308 conflicting records and 11,611,671 non-conflicting records.
+-- NO classification inconsistencies were identified. 
+
+-- 3.3 Conflict indicator results and analytical decisions
+
+-- Findings
+-- The conflict flagging process preserved all 11,611,979 records in the standardized interaction dataset. 
+-- 154 conflicting user-video-timestamp combinations were identified, accounting for 308 records. 
+-- No inconsistencies were detected betweeen combination counts and assgined conflict indicators. 
+
+-- Analytical decisions
+-- Preserve all flagged records for auditing and reproducibility.
+-- Retain one record per conflicting combination for exposure sequencing.
+-- Exclude conflicting combinations from primary engagement calculations to avoid introducing assumptions about inconsistent engagement values.
+
+-- ===================================================================================================================
+-- 4. Resolving conflict interaction records
+-- ===================================================================================================================
+
