@@ -369,9 +369,62 @@ ORDER BY
 -- Analytical decisions
 -- Preserve all flagged records for auditing and reproducibility.
 -- Retain one record per conflicting combination for exposure sequencing.
--- Exclude conflicting combinations from primary engagement calculations to avoid introducing assumptions about inconsistent engagement values.
+-- Resolve conflicts at the attribute level to preserve consistent engagement information.
+-- Assign NULL to conflicting attributes where the original value cannot be reliably determined.
+
 
 -- ===================================================================================================================
 -- 4. Resolving conflict interaction records
 -- ===================================================================================================================
 
+-- Objective
+-- Establish one analytical record per unique combination of user_id, video_id, and time_ms while preserving consistent engagement information.
+
+-- Rationale
+-- Previous validation identified 154 confflicting combinations containing 308 records. 
+-- Further investigation demonstrated that conflicting combinations can contain a mixture of consistent and inconsistent attribute values.
+-- Excluding all engagement attributes from these combinations would result in unnecessary information loss. 
+-- Attribute-level conflict resolution preserves agreed -upon values while assigning NULL to disputed attributes.
+
+-- 4.1 Implementing attribute_level_Conflict resolution
+SELECT
+		user_id,
+		video_id, 
+		time_ms,
+		CASE 
+			WHEN COUNT(DISTINCT 
+				play_time_ms)= 1
+				THEN MAX (play_time_ms)
+		ELSE NULL
+		END AS play_time_ms,
+		CASE
+			WHEN COUNT(DISTINCT
+				is_like)=1
+				THEN MAX (is_like)
+		ELSE NULL
+		END AS is_like,
+		CASE
+			WHEN COUNT(DISTINCT
+				is_follow)=1
+			THEN MAX(is_follow)
+		ELSE NULL
+		END AS is_follow,
+		CASE
+			WHEN COUNT(DISTINCT
+				long_view)=1
+			THEN MAX(long_view)
+		ELSE NULL
+		END AS long_view
+FROM 
+	interactions_flagged
+WHERE 
+	is_conflicting = 1
+GROUP BY 
+	user_id,
+	video_id,
+	time_ms
+
+-- The attribute-level conflict resolution test returned 154 distinct user-video-timestamp combinations. 
+-- Consistent engagement values were retained, while conflicting values were assigned Null. 
+
+-- 4.2 Validating attribute-level conflict resoltion 

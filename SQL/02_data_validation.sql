@@ -1506,9 +1506,10 @@ FROM
 -- 2. Remove exact duplicate records from the analytical dataset. 
 -- 3. Derive interaction dates and hours from time_ms using Asia/ Shanghai time zone. 
 -- 4. Flag the 154 conflicting interaction combinations. 
--- 5. Retain each conflicting combination once for exposure sequencing to preserve exposure history. 
--- 6. Exclude conflicting combinations from primary engagement calculations to avoid introducing 
---    assumptions about inconsistent engagement values. 
+-- 5. Retain one record per unique user-video-timestamp combination to prevent inflated exposure count.
+-- 6. Apply attribute-level conflict resolution by preserving consistent attribute values and assigning 
+-- 		NULL only to attributes containing conflicting values. 
+-- 7. Exclude unresolved attribute values from their respective engagement metric calculations.
 
 -- =============================================================================================
 -- Data validation summary
