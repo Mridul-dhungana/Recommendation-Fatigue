@@ -223,7 +223,7 @@ SELECT
 FROM
 	interactions_standarized
 GROUP BY
-	interaction_date
+	interaction_date;
 
 -- April 7 contains only two active hours and 2224 interaction records, indicating partial-day coverage. 
 -- Arpil 8 through May 7 contain activity across all 24 hours, with timestamps extending close to midnight. 
@@ -280,7 +280,7 @@ SELECT
 	distinct_observation_days_retained
 
 FROM
-	impact_observation
+	impact_observation;
 
 --2.5 Timestamp standardization results and analytical decisions
 
@@ -374,7 +374,7 @@ ORDER BY
 
 
 -- ===================================================================================================================
--- 4. Resolving conflict interaction records
+-- 4. Resolve conflicting interaction records
 -- ===================================================================================================================
 
 -- Objective
@@ -387,6 +387,7 @@ ORDER BY
 -- Attribute-level conflict resolution preserves agreed -upon values while assigning NULL to disputed attributes.
 
 -- 4.1 Implementing attribute_level_Conflict resolution
+CREATE OR REPLACE VIEW resolved_conflicts AS
 SELECT
 		user_id,
 		video_id, 
@@ -414,7 +415,68 @@ SELECT
 				long_view)=1
 			THEN MAX(long_view)
 		ELSE NULL
-		END AS long_view
+		END AS long_view,
+		CASE 
+			WHEN COUNT(DISTINCT
+			comment_stay_time)=1
+			THEN MAX (comment_stay_time)
+		ELSE NULL
+		END AS comment_stay_time,
+		CASE 
+			WHEN COUNT(DISTINCT
+			is_click)=1 
+			THEN MAX(is_click)
+		ELSE NULL
+		END AS is_click,
+		CASE 
+			WHEN COUNT(DISTINCT 
+				is_comment)=1
+			THEN MAX(is_comment)
+		ELSE NULL
+		END AS is_comment,
+		CASE
+			WHEN COUNT(DISTINCT
+				is_forward)=1
+			THEN MAX (is_forward)
+		ELSE NULL
+		END AS is_forward,
+		CASE
+			WHEN COUNT(DISTINCT 
+				is_hate)=1
+			THEN MAX(is_hate)
+		ELSE NULL
+		END AS is_hate,
+		CASE
+			WHEN COUNT(DISTINCT
+					is_profile_enter)=1
+				THEN MAX(is_profile_enter)
+			ELSE NULL
+		END AS is_profile_enter,
+		CASE 
+			WHEN COUNT(DISTINCT 
+					profile_stay_time)=1
+				THEN MAX(profile_stay_time)
+			ELSE NULL
+		END AS profile_stay_time,
+		CASE
+			WHEN COUNT (DISTINCT
+					duration_ms)=1
+				THEN MAX (duration_ms)
+			ELSE NULL
+		END AS duration_ms,
+		CASE 
+			WHEN COUNT (DISTINCT
+					is_rand)=1
+				THEN MAX (is_rand)
+			ELSE NULL
+		END AS is_rand, 
+		CASE 
+			WHEN COUNT (DISTINCT
+					tab)=1
+				THEN MAX(tab)
+			ELSE NULL
+		END AS tab
+				
 FROM 
 	interactions_flagged
 WHERE 
@@ -422,9 +484,167 @@ WHERE
 GROUP BY 
 	user_id,
 	video_id,
-	time_ms
+	time_ms;
 
 -- The attribute-level conflict resolution test returned 154 distinct user-video-timestamp combinations. 
 -- Consistent engagement values were retained, while conflicting values were assigned Null. 
 
--- 4.2 Validating attribute-level conflict resoltion 
+-- 4.2 Validating attribute-level conflict resolution
+
+SELECT 
+	COUNT(*) 
+		AS total_resolved_combinations, 
+	COUNT(*) FILTER(
+		WHERE play_time_ms IS NULL
+	)AS conflicting_play_times,
+	COUNT (*) FILTER(
+		WHERE long_view IS NULL
+	)AS conflicting_long_views,
+	COUNT(*) FILTER(
+		WHERE comment_stay_time IS NULL
+	)AS conflicting_comment_stay_time,
+	COUNT(*) FILTER(
+		WHERE is_like IS NULL
+	)AS conflicting_likes,
+	COUNT(*) FILTER(
+		WHERE is_follow IS NULL
+	)AS conflicting_follow,
+	COUNT(*) FILTER(
+		WHERE is_click IS NULL
+	)AS conflicting_click,
+	COUNT(*) FILTER(
+		WHERE is_comment IS NULL
+	)AS conflicting_comment,
+	COUNT(*) FILTER(
+		WHERE  is_forward IS NULL
+	)AS conflicting_forward,
+	COUNT(*) FILTER(
+		WHERE is_hate IS NULL
+	)AS conflicting_hate, 
+	COUNT(*) FILTER(
+		WHERE is_profile_enter IS NULL
+	) AS conflicting_profile_enter,
+	COUNT(*) FILTER(
+		WHERE profile_stay_time IS NULL
+	)AS conflicting_profile_stay_time,
+	COUNT(*) FILTER(
+		WHERE duration_ms IS NULL
+	)AS conflicting_duration,
+	COUNT(*) FILTER(
+		WHERE is_rand IS NULL
+	)AS conflicting_is_rand,
+	COUNT(*) FILTER(
+		WHERE tab IS NULL
+	)AS conflicting_tab
+FROM
+	resolved_conflicts;
+
+-- The identified attribute conflicts are consistent with previous validation findings. 
+-- Individual conflict counts overlap because a single interaction combination may contain multiple conflicts. 
+
+
+-- 4.3 Investigating the distribution of attribute conflicts.
+
+-- How many attributes contain conflicting values within each resolved interaction combination?
+
+WITH attribute_conflict_counts AS (
+	SELECT
+		NUM_NULLS(
+			play_time_ms, 
+			long_view,
+			is_click,
+			is_like,
+			is_follow,
+			comment_stay_time, 
+			is_comment,
+			is_forward,
+			is_hate,
+			is_profile_enter,
+			profile_stay_time,
+			duration_ms,
+			is_rand,
+			tab
+)AS conflicting_attribute_count
+FROM 
+	resolved_conflicts
+)
+
+SELECT
+	conflicting_attribute_count, 
+	COUNT(*) AS total_combinations
+FROM
+	attribute_conflict_counts
+GROUP BY 
+	conflicting_attribute_count
+ORDER BY 
+	total_combinations DESC;
+
+-- Of the 154 conflicting combination, 113 contained a single conflicting attribute, while 41 contained multiple conflicting attributes
+-- The maximum number of conflicting attributes withion a singnle combination was 4. 
+-- The distribution reconciles with the previously identified 215 individual attribute conflicts. 
+
+-- 4.4 Quantifying information preservation
+WITH attribute_conflict_counts AS (
+	SELECT
+		NUM_NULLS(
+			play_time_ms, 
+			long_view,
+			is_click,
+			is_like,
+			is_follow,
+			comment_stay_time, 
+			is_comment,
+			is_forward,
+			is_hate,
+			is_profile_enter,
+			profile_stay_time,
+			duration_ms,
+			is_rand,
+			tab
+)AS conflicting_attribute_count
+FROM 
+	resolved_conflicts
+),
+information_preservation AS(
+	SELECT 
+		COUNT(*) AS total_combinations, 
+		COUNT(*) * 14 AS total_attribute_values, 
+		SUM(conflicting_attribute_count) AS conflicting_attribute_values
+	FROM
+		attribute_conflict_counts
+)
+SELECT
+	total_combinations, 
+	total_attribute_values, 
+	conflicting_attribute_values,
+
+	(total_attribute_values- conflicting_attribute_values)
+		AS preserved_attribute_values, 
+	ROUND(
+	(total_attribute_values- conflicting_attribute_values) * 100.0/
+		NULLIF(total_attribute_values,0),2
+	)As preserved_attribute_values_pct,
+
+	ROUND(
+		conflicting_attribute_values * 100.0/
+		NULLIF (total_attribute_values,0),2
+	)AS conflicting_attribute_values_pct
+FROM
+	information_preservation
+
+-- 4.5 Conflict resolution results and analytical decisions
+
+-- Findings
+-- Attribute-level conflict resolution consolidated 308 conflicting records into 154 unique interaction combinationas.
+-- A total of 215 individual attribute conflicts were identified across nine of the 14 evaluated attributes.
+-- 113 combinations contained a single conflicting attribute, while 41 contained multiple conflicting attributes. 
+-- The maximum number of conflicting attributes within a single combination was four. 
+
+-- Information preservation
+-- Of the 2156 evaluated attributes , 1941 (90.03%) were preserved, while 215 (9.97%) were assigned NULL.
+
+-- Analytical decisions
+-- Retain once exposure per unique user-video-timestamp combination.
+-- Preserve consistent attribute values and treat unresolved conflicting values as NULL.
+-- Exclude NULL values from their respective engagement metric denominators.
+-- Preserve the original flagged records for auditing and reproducibility.
