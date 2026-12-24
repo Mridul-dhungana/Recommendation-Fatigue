@@ -2,19 +2,74 @@
 
 **Does engagement change when the same creator appears repeatedly in someone’s feed during a single day?**
 
-This project is in progress. The work so far covers loading the KuaiRand-1K data into PostgreSQL and checking how reliably the logs capture repeat recommendations. The raw tables remain unchanged. No cleaned dataset or results on recommendation fatigue have been produced.
+The cleaned [KuaiRand-1K](https://kuairand.com/) dataset contains **11,202,839 interactions from 1,000 users over 30 days**, April 8 through May 7, 2022. The PostgreSQL view `interactions_analytical` has one row per unique combination of user, video and timestamp in milliseconds.
 
-## What the SQL does so far
+**Project status** · Import, validation and interaction cleaning are complete. The next step is to link videos to creators and compare engagement across successive appearances. Whether engagement declines with repetition remains an open question.
 
-| Script | Work performed |
-| --- | --- |
-| [01_create_tables.sql](SQL/01_create_tables.sql) | Created the `videos` and `interactions` tables to match the source CSVs. |
-| [02_data_validation.sql](SQL/02_data_validation.sql) | Checked catalog coverage, duplicate records, engagement fields and timestamps. Documented the findings and the reasoning behind the cleaning decisions. |
-| [03_data_cleaning.sql](SQL/03_data_cleaning.sql) | Rechecked video and creator counts and confirmed that every `video_id` is unique and non-null. This script currently runs a single read-only query. |
+## Why counting recommendations is tricky
 
-## Data imported
+On April 26 at 08:41:02.009 Shanghai time, the log recorded **11 videos from one creator** for a single user. Just 5.816 seconds later, it recorded eight videos from that creator. Seven appeared in both groups.
 
-The two standard recommendation logs from [KuaiRand-1K](https://kuairand.com/) contain **11,713,045 interactions** from **1,000 users** across 31 days, April 8 through May 8, 2022. Three files were loaded into PostgreSQL.
+That gives three different counts for the same sequence.
+
+| What we count | Result |
+| --- | ---: |
+| Video records across both timestamps | 19 |
+| Distinct videos | 12 |
+| Distinct times the creator appeared in the log | 2 |
+
+The timestamps cannot establish which of the 11 videos came first. For the planned analysis, videos from the same creator logged for the same user at the same millisecond will share one exposure number. The cleaned view keeps the video rows so each video’s engagement remains available.
+
+Across the full logs, [timestamp checks](SQL/02_data_validation.sql#L1022-L1248) found multiple videos in 92.21% of user–timestamp groups. Once grouped by creator as well, just 573 of 11,610,877 groups (0.0049%) contained multiple distinct videos.
+
+## From raw records to the analysis window
+
+The [cleaning script](SQL/03_data_cleaning.sql) creates seven views and leaves both source tables unchanged. Only flagged pairs pass through `resolved_conflicts` before they rejoin the other rows.
+
+| Stage | Rows | What changed |
+| --- | ---: | --- |
+| `interactions` | 11,713,045 | Combined the two standard recommendation logs. |
+| `interactions_deduplicated` | 11,611,979 | Removed 101,066 redundant rows (0.86%) by comparing 17 fields. |
+| `interactions_standardized` | 11,611,979 | Derived local timestamps, dates and hours from `time_ms`. |
+| `interactions_flagged` | 11,611,979 | Flagged 308 records across 154 conflicting pairs. |
+| `resolved_conflicts` | 154 | Consolidated only the flagged pairs, one row per pair. |
+| `interactions_combined` | 11,611,825 | Reunited the 154 resolved rows with 11,611,671 unflagged rows. |
+| `interactions_cleaned` | 11,611,825 | Restored local time fields and kept all 32 observed dates. |
+| `interactions_analytical` | **11,202,839** | Selected the 30-day window, retaining all 1,000 users and 95.64% of raw rows. |
+
+The [final check](SQL/03_data_cleaning.sql#L780-L823) found 11,202,839 distinct `(user_id, video_id, time_ms)` combinations, matching the row count. Of these, 11,202,687 had no conflict and 152 came from resolved pairs.
+
+### Which engagement values can we trust?
+
+The [duplicate checks](SQL/02_data_validation.sql#L263-L817) found 94,224 exact duplicate rows. Ignoring `hourmin` removed another 6,320 copies. Ignoring `interaction_date` as well removed 522 more. The cleaning script derives the date and hour from `time_ms`.
+
+The remaining **154 pairs** involved 125 users. Play time differed in 121 pairs, the long-view flag in 33 and time spent in comments in 25. These counts overlap because a pair can disagree on several fields.
+
+[Conflict resolution](SQL/03_data_cleaning.sql#L380-L654) kept each agreed value and set each disputed field to `NULL`. Across 14 fields per pair, this preserved **1,941 of 2,156 values (90.03%)**. The other 215 became `NULL`.
+
+For example, if two records agree on a like but disagree on play time, the interaction still counts once toward exposure and contributes to the like rate. It drops out of the average play time. The `is_conflicting` flag identifies these resolved rows for later checks.
+
+### Why April 8 through May 7?
+
+The source dates span April 8 through May 8. When [compared with dates derived from `time_ms`](SQL/02_data_validation.sql#L1249-L1414) in `Asia/Shanghai`, 82,817 recorded dates were one day ahead. Of those discrepancies, 99.27% occurred in the hour before midnight. Assigning an interaction to the following day can make a repeat appearance look like that day’s first.
+
+The [boundary checks](SQL/03_data_cleaning.sql#L214-L306) found 32 local dates. April 7 had only two active hours. May 8 had activity in all 24 hours, but the last record was at 23:52:09. The primary window conservatively excludes both dates. All 30 retained days have activity in every hour. The full `interactions_cleaned` view remains available to test how including May 8 affects the results.
+
+## Other data quality checks
+
+- **Catalog coverage.** [Every interaction matched a video](SQL/02_data_validation.sql#L1-L262). The catalog contains 4,371,868 unique videos from 1,407,475 creators, including 1,915 videos absent from the standard logs. Duration was missing for 573,057 videos (13.11%), with three picture formats accounting for 94.61% of those cases. Tags were missing for 137,484 videos (3.14%). Only 0.09% lacked both fields.
+- **Engagement indicators.** The [raw interaction checks](SQL/02_data_validation.sql#L818-L1021) found no missing values in the 19 fields. All nine binary indicators contained only 0 or 1.
+- **Watch time.** The raw logs contain 2,338,276 interactions with zero play time. Of 937,643 interactions with zero duration, 671,012 still recorded positive play time. Another 1,769,130 had play time above a positive duration. A watch-time ratio requires a positive duration. Zero play time alone cannot establish a deliberate skip, and excess play time alone cannot establish a replay.
+
+## Next analysis
+
+Join `interactions_analytical` to `videos` on `video_id` to obtain `author_id`. Verify that the join preserves the interaction count, then number each creator’s appearances separately for each user and local day. Compare engagement by appearance number, reporting how many users and exposure occasions contribute at each position.
+
+Users who reach a tenth appearance may differ from those who see a creator only once. Any observed decline would describe an association. Establishing that repeated recommendations caused fatigue would require additional evidence.
+
+## Reproduce the dataset
+
+This project uses the two standard recommendation logs and the basic video catalog from [KuaiRand-1K](https://zenodo.org/records/10439422). The randomized log is outside the scope of this analysis.
 
 | Source file | Rows | PostgreSQL table |
 | --- | ---: | --- |
@@ -22,56 +77,13 @@ The two standard recommendation logs from [KuaiRand-1K](https://kuairand.com/) c
 | `log_standard_4_22_to_5_08_1k.csv` | 6,657,061 | `interactions` |
 | `video_features_basic_1k.csv` | 4,371,868 | `videos` |
 
-## What the checks revealed
-
-### How many recommendations happened at the same time?
-
-On April 26, the log recorded 11 videos from one creator for the same user at a single timestamp. Just 5.816 seconds later, it recorded eight videos from that creator. Seven appeared in both groups.
-
-That’s **19 rows, 12 distinct videos and two timestamps**. The timestamps alone cannot establish the order of videos within either group.
-
-The [timestamp checks](SQL/02_data_validation.sql#L1022-L1248) found multiple videos in 92.21% of all user–timestamp groups. Every user had at least one such group. Multiple videos **from the same creator** at the same instant were much rarer, appearing in 573 of 11,610,877 user–creator–timestamp groups.
-
-### Did the catalog match the logs?
-
-The [catalog checks](SQL/02_data_validation.sql#L1-L262) found 4,371,868 unique videos from 1,407,475 creators. Every interaction matched a video through `video_id`. The catalog contained 1,915 videos that never appeared in the standard logs.
-
-Duration was missing for 573,057 videos (13.11%). Three picture formats accounted for 94.61% of those missing values. Tags were missing for 137,484 videos (3.14%). Only 0.09% of the catalog lacked both fields.
-
-### Were repeated records identical?
-
-The [duplicate investigation](SQL/02_data_validation.sql#L263-L817) compared distinct counts across different sets of columns. These queries did not delete or update any rows.
-
-| Fields compared | Distinct records | Finding |
-| --- | ---: | --- |
-| All 19 interaction fields | 11,618,821 | 94,224 rows were exact duplicates. |
-| All except `hourmin` | 11,612,501 | 6,320 more pairs matched when the recorded time field was ignored. |
-| Also excluding `interaction_date` | 11,611,979 | Another 522 pairs matched. |
-| Only `user_id`, `video_id` and `time_ms` | 11,611,825 | 154 pairs shared these identifiers but disagreed on other fields. |
-
-The [154 conflicting pairs](SQL/02_data_validation.sql#L1415-L1511) involved 125 users. Play time differed in 121 pairs, the long-view flag in 33 and time spent in comments in 25. Some pairs differed on more than one measure.
-
-### Were the engagement fields consistent?
-
-The [engagement checks](SQL/02_data_validation.sql#L818-L1021) found no SQL nulls across the 19 interaction fields. All nine binary indicators contained only 0 or 1. Play times and durations were never negative.
-
-- **2,338,276 interactions** recorded zero play time. The logs alone cannot confirm whether the user deliberately skipped the video.
-- **937,643 interactions** recorded zero duration. Of those, 671,012 still recorded positive play time.
-- **1,769,130 interactions** with a positive duration recorded more play time than the video’s length. The logs do not explain why.
-
-### Did the recorded dates agree with the timestamps?
-
-The [date checks](SQL/02_data_validation.sql#L1249-L1414) converted `time_ms` to local time in `Asia/Shanghai` and compared the resulting date with `interaction_date`. In all 82,817 mismatches, the recorded date was exactly one day ahead. Of those mismatches, 99.27% occurred during the hour before midnight.
-
-This matters for a daily exposure count. A recommendation logged under the following day can appear to be the first of that day even if the same creator appeared minutes earlier.
-
 <details>
-<summary>Reproduce the import and validation checks</summary>
+<summary>Set up PostgreSQL, import the CSVs and build the views</summary>
 
-Use a running PostgreSQL server, `psql` and a role that can create a database. The commands below were tested with PostgreSQL 18.1. Allow several GB of disk space for tables and temporary sorts.
+Use a running PostgreSQL server, `psql` and a role that can create a database. The project uses PostgreSQL 18.1. Allow several GB of disk space for the tables and temporary sorts.
 
-1. Download [KuaiRand-1K.tar.gz](https://zenodo.org/records/10439422/files/KuaiRand-1K.tar.gz) and extract it. Copy the three CSVs listed above into `data/` at the repository root. Git ignores these local files.
-2. From the repository root, run the following in Bash or Zsh against a fresh database. The [schema](SQL/01_create_tables.sql) follows CSV column order, so the source field `date` loads into `interaction_date`.
+1. Download [KuaiRand-1K.tar.gz](https://zenodo.org/records/10439422/files/KuaiRand-1K.tar.gz) and extract it. Copy the three CSVs above into `data/` at the repository root. Git ignores these local CSVs.
+2. From the repository root, run the following in Bash or Zsh against a fresh database. The [table definitions](SQL/01_create_tables.sql) follow CSV column order, so the source field `date` loads into `interaction_date`.
 
 ```bash
 createdb recommendation_fatigue
@@ -84,12 +96,15 @@ psql -X -v ON_ERROR_STOP=1 -d recommendation_fatigue <<'SQL'
 SQL
 ```
 
-3. Check for `COPY 4371868`, `COPY 5055984` and `COPY 6657061` in that order. Each import appends rows. Once the data is loaded, rerun only the read-only checks below.
+3. Check for `COPY 4371868`, `COPY 5055984` and `COPY 6657061` in that order. Each import appends rows, so run the import only once.
+4. Run the [validation queries](SQL/02_data_validation.sql), then the [cleaning script](SQL/03_data_cleaning.sql). The latter creates or replaces the seven views and checks the results.
 
 ```bash
 psql -X -v ON_ERROR_STOP=1 -d recommendation_fatigue -f SQL/02_data_validation.sql
 psql -X -v ON_ERROR_STOP=1 -d recommendation_fatigue -f SQL/03_data_cleaning.sql
 ```
+
+The last query should report 11,202,839 rows, the same number of distinct interaction keys, 1,000 users and 30 dates from 2022-04-08 through 2022-05-07.
 
 </details>
 
