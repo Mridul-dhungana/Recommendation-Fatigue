@@ -83,5 +83,50 @@ FROM
 
 -- 1.3 Investigating the relationship between interaction duration and video metadata duration
 
--- Do interactions with missing video_duration also contain zero duration-ms values in the interaction logs?
+-- Do interactions with missing video_duration also contain zero duration_ms values in the interaction logs?
+
+SELECT
+	COUNT(*) AS total_records,
+	COUNT(*) FILTER(
+	WHERE video_duration IS NULL
+	) AS missing_metadata_duration,
+	COUNT(*) FILTER(
+	WHERE duration_ms= 0
+	) AS zero_interaction_duration, 
+	COUNT(*) FILTER(
+	WHERE video_duration IS NULL 
+	AND duration_ms= 0
+	)AS missing_metadata_and_zero_interaction_duration,
+	COUNT(*) FILTER(
+	WHERE duration_ms > 0 
+	AND video_duration IS NULL
+	) AS missing_metadata_and_positive_interaction_duration, 
+	COUNT(*) FILTER(
+	WHERE duration_ms=0
+	AND video_duration IS NOT NULL
+	) AS available_metadata_and_zero_interaction_duration
+FROM
+	interactions_enriched
+
+-- Of the 900,566 interactions with missing vieo_duration, 900,588 also recorded zero duration_ms. 
+-- The two duration attributes exhibit substantial overlap, although discrepancies remain
+
+-- Findings
+
+-- Metadata integration preserved all 11,202,839 unique interactions across 1000 users, 4,237,572 videos and 1,373,536 creators.
+-- No missing creator indetifiers, video types or upload types were identified. 
+
+-- Metadata completeness
+
+--  900,566 interactions contained missing video_duration values. 
+-- 277,938 interactions contained missing tags. 
+-- 900,876 interactions recorded zero_duration mis. 
+
+-- Analytical decisions
+
+-- Preserve all interactions for creator exposure sequencing. 
+-- Retain both duration attributes for analytical flexibility.
+-- User positive duration_ms values for watch-time ratio calculations. 
+-- Retain zero-duration interactions for engagement metrics that do not require a duration denominator. 
+-- Preserve missing metadata without imputation. 
 
