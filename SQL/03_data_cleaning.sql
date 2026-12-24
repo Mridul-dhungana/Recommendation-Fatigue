@@ -221,7 +221,7 @@ SELECT
 	MIN(interactions_timestamp) AS earliest_timestamp, 
 	MAX(interactions_timestamp) AS latest_timestamp
 FROM
-	interactions_standarized
+	interactions_standardized
 GROUP BY
 	interaction_date;
 
@@ -630,7 +630,7 @@ SELECT
 		NULLIF (total_attribute_values,0),2
 	)AS conflicting_attribute_values_pct
 FROM
-	information_preservation
+	information_preservation;
 
 -- 4.5 Conflict resolution results and analytical decisions
 
