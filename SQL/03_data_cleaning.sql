@@ -7,20 +7,23 @@
 -- Prepare a consistent analytical dataset for investigating repeated creator 
 -- exposure and user engagement. 
 
---1. Removing duplicate interactions while excluding redundant date and hour attributes
+-- ========================================================================
+-- 1. Removing duplicate interactions
+-- ========================================================================
 
 -- Objective
--- Remove redundant interaction records while preserving distinct engagement information
+-- Remove redundant interaction records while preserving distinct engagement information.
 
 -- Rationale
 -- Previous validation identified exact duplicates and repeated records differing only in 
 -- interaction_date and hourmin.
 
 -- Both interaction_date and hourmin are excluded because consistent dates and hours will be derived
--- from time_ms
+-- from time_ms.
 
 -- Records containing conflicting engagement attributes are retained for subsequent conflict resolution.
 
+-- 1.1 Creating the deduplicated interaction view
 CREATE OR REPLACE VIEW interactions_deduplicated AS
 SELECT
 	DISTINCT
@@ -114,18 +117,18 @@ FROM
 -- 1.4 Deduplication results and validation
 
 -- Findings
--- The original interactions table contained 11713045 records. 
--- Deduplication across 17 retained attributes reduced the record count to 11611979. 
--- A total of 101066 redundant records (0.86%) were excluded from the analytical view. 
+-- The original interactions table contained 11,713,045 records.
+-- Deduplication across 17 retained attributes reduced the record count to 11,611,979.
+-- The view excludes 101,066 redundant records (0.86% of the original records).
 
--- Post deduplication validation
+-- Post-deduplication validation
 -- 11,611,825 distinct user-video-timestamp combinations remain. 
--- Of these 11,611,671 are nonconflicting while 154 contain conflicting attributes. 
--- Each conflicting combination contain exactly two distinct records, accounting for 308 records. 
+-- Of these, 11,611,671 are non-conflicting and 154 contain conflicting attributes.
+-- Each conflicting combination contains exactly two distinct records, accounting for 308 records.
 
 -- Analytical decision
 -- Retain conflicting records for subsequent conflict resolution and exposure sequencing.
--- Preserve the original interaction table. 
+-- Preserve the original interactions table.
 
 
 -- ========================================================================
@@ -210,13 +213,13 @@ FROM
 
 -- 2.3 Investigating observation period boundaries
 
--- Does the timetamp-derived observation period contain partial days that could influence daily creator exposure analysis?
+-- Does the timestamp-derived observation period contain partial days that could influence daily creator exposure analysis?
 SELECT
 	interaction_date,
 	COUNT( DISTINCT 
 		interaction_hour
 	) AS distinct_active_hours,
-	COUNT (*) as total_users, 
+	COUNT(*) AS total_interactions,
 	COUNT (DISTINCT user_id) AS distinct_users, 
 	MIN(interactions_timestamp) AS earliest_timestamp, 
 	MAX(interactions_timestamp) AS latest_timestamp
@@ -225,9 +228,9 @@ FROM
 GROUP BY
 	interaction_date;
 
--- April 7 contains only two active hours and 2224 interaction records, indicating partial-day coverage. 
--- Arpil 8 through May 7 contain activity across all 24 hours, with timestamps extending close to midnight. 
--- May 8 contains 24 active hours, although the final recorded interaction occured at 23:52:09.
+-- April 7 contains only two active hours and 2,224 interaction records, indicating partial-day coverage.
+-- April 8 through May 7 each show activity across all 24 hours, with timestamps extending close to midnight.
+-- May 8 contains 24 active hours, although the final recorded interaction occurred at 23:52:09.
 
 -- 2.4 Quantifying the impact of the proposed observation window
 WITH impact_observation AS(	
@@ -282,24 +285,24 @@ SELECT
 FROM
 	impact_observation;
 
---2.5 Timestamp standardization results and analytical decisions
+-- 2.5 Timestamp standardization results and analytical decisions
 
 -- Findings
 
 -- Timestamp standardization preserved all 11,611,979 records without introducing missing temporal values or invalid interaction hours.
--- The derived observation period spans 32 distinct days, from Arpil 7 to May 8, 2022. 
+-- The derived observation period spans 32 distinct days, from April 7 to May 8, 2022.
 -- April 7 contains only two active hours, while the final recorded interaction of May 8 occurred at 23:52:09. 
 -- April 8 through May 7 recorded activity across all 24 hours of each day. 
 
 -- Observation window impact
 
--- The proposed 30-day observation window retains 11,202,991 records(96.48%) and all 1000 users. 
+-- Before conflict resolution, the 30-day window retains 11,202,991 records (96.48%) and all 1,000 users.
 -- 408,988 records (3.52%) fall outside this window.
 
 -- Analytical decisions
 
--- Use timestamp- derived temporal attributes for chronological sequencing and daily exposure analysis.
--- Adopy April 8 through May 7, 2022, as the primary observation window to reduce potential bias associated with incomplete boundary days. 
+-- Use timestamp-derived dates and hours for chronological sequencing and daily exposure analysis.
+-- Use April 8 through May 7, 2022, to exclude the partial first day and the potentially incomplete last day.
 -- Preserve all records in the standardized view. Apply the observation window during analytical dataset preparation. 
 
 
@@ -313,8 +316,8 @@ FROM
 
 -- Rationale
 
--- Previous validation identified 154 condlicting combinations involving 308 records after deduplication
--- Flagging these records enables separate treatement during exposure sequencing and engagement analysis while 
+-- Previous validation identified 154 conflicting combinations involving 308 records after deduplication.
+-- Flagging these records allows attribute-level conflict resolution while
 -- preserving the original interaction information.
 
 -- 3.1 Creating a conflict indicator 
@@ -357,14 +360,14 @@ ORDER BY
 	records_per_combination; 
 
 -- The conflict indicator correctly classified all 308 conflicting records and 11,611,671 non-conflicting records.
--- NO classification inconsistencies were identified. 
+-- No classification inconsistencies were identified.
 
 -- 3.3 Conflict indicator results and analytical decisions
 
 -- Findings
 -- The conflict flagging process preserved all 11,611,979 records in the standardized interaction dataset. 
 -- 154 conflicting user-video-timestamp combinations were identified, accounting for 308 records. 
--- No inconsistencies were detected betweeen combination counts and assgined conflict indicators. 
+-- The assigned conflict indicators matched the number of records per combination.
 
 -- Analytical decisions
 -- Preserve all flagged records for auditing and reproducibility.
@@ -374,19 +377,19 @@ ORDER BY
 
 
 -- ===================================================================================================================
--- 4. Resolve conflicting interaction records
+-- 4. Resolving conflicting interaction records
 -- ===================================================================================================================
 
 -- Objective
 -- Establish one analytical record per unique combination of user_id, video_id, and time_ms while preserving consistent engagement information.
 
 -- Rationale
--- Previous validation identified 154 confflicting combinations containing 308 records. 
+-- Previous validation identified 154 conflicting combinations containing 308 records.
 -- Further investigation demonstrated that conflicting combinations can contain a mixture of consistent and inconsistent attribute values.
 -- Excluding all engagement attributes from these combinations would result in unnecessary information loss. 
--- Attribute-level conflict resolution preserves agreed -upon values while assigning NULL to disputed attributes.
+-- Attribute-level conflict resolution preserves agreed values and assigns NULL to disputed attributes.
 
--- 4.1 Implementing attribute_level_Conflict resolution
+-- 4.1 Implementing attribute-level conflict resolution
 CREATE OR REPLACE VIEW resolved_conflicts AS
 SELECT
 		user_id,
@@ -487,7 +490,7 @@ GROUP BY
 	time_ms;
 
 -- The attribute-level conflict resolution test returned 154 distinct user-video-timestamp combinations. 
--- Consistent engagement values were retained, while conflicting values were assigned Null. 
+-- Consistent engagement values were retained, while conflicting values were assigned NULL.
 
 -- 4.2 Validating attribute-level conflict resolution
 
@@ -579,8 +582,8 @@ GROUP BY
 ORDER BY 
 	total_combinations DESC;
 
--- Of the 154 conflicting combination, 113 contained a single conflicting attribute, while 41 contained multiple conflicting attributes
--- The maximum number of conflicting attributes withion a singnle combination was 4. 
+-- Of the 154 conflicting combinations, 113 contained one conflicting attribute and 41 contained multiple conflicts.
+-- The maximum number of conflicting attributes within a single combination was four.
 -- The distribution reconciles with the previously identified 215 individual attribute conflicts. 
 
 -- 4.4 Quantifying information preservation
@@ -635,16 +638,186 @@ FROM
 -- 4.5 Conflict resolution results and analytical decisions
 
 -- Findings
--- Attribute-level conflict resolution consolidated 308 conflicting records into 154 unique interaction combinationas.
+-- Attribute-level conflict resolution consolidated 308 conflicting records into 154 unique interaction combinations.
 -- A total of 215 individual attribute conflicts were identified across nine of the 14 evaluated attributes.
 -- 113 combinations contained a single conflicting attribute, while 41 contained multiple conflicting attributes. 
 -- The maximum number of conflicting attributes within a single combination was four. 
 
 -- Information preservation
--- Of the 2156 evaluated attributes , 1941 (90.03%) were preserved, while 215 (9.97%) were assigned NULL.
+-- Across 154 combinations and 14 attributes, 1,941 of 2,156 attribute values (90.03%) were preserved.
+-- The remaining 215 values (9.97%) were assigned NULL.
 
 -- Analytical decisions
--- Retain once exposure per unique user-video-timestamp combination.
+-- Retain one exposure per unique user-video-timestamp combination.
 -- Preserve consistent attribute values and treat unresolved conflicting values as NULL.
 -- Exclude NULL values from their respective engagement metric denominators.
 -- Preserve the original flagged records for auditing and reproducibility.
+
+-- =======================================================================================================================
+-- 5. Creating the cleaned interaction dataset
+-- =======================================================================================================================
+
+-- Objective
+-- Establish a unified analytical dataset containing one record per user-video-timestamp combination.
+
+-- Rationale
+-- Non-conflicting interactions and resolved interactions come from separate views.
+-- Combining these records enables consistent exposure sequencing while preserving reliable engagement information. 
+
+
+-- 5.1 Combining non-conflicting and resolved interactions
+
+CREATE OR REPLACE VIEW interactions_combined AS
+
+SELECT
+	user_id,
+	video_id,
+	time_ms,
+	is_click,
+	is_like,
+	is_follow,
+	is_comment,
+	is_forward,
+	is_hate,
+	long_view,
+	play_time_ms,
+	duration_ms,
+	profile_stay_time,
+	comment_stay_time,
+	is_profile_enter,
+	is_rand,
+	tab,
+	is_conflicting
+FROM
+	interactions_flagged
+WHERE
+	is_conflicting=0
+
+UNION ALL
+SELECT
+	user_id,
+	video_id,
+	time_ms,
+	is_click,
+	is_like,
+	is_follow,
+	is_comment,
+	is_forward,
+	is_hate,
+	long_view,
+	play_time_ms,
+	duration_ms,
+	profile_stay_time,
+	comment_stay_time,
+	is_profile_enter,
+	is_rand,
+	tab,
+	1 AS is_conflicting
+FROM
+	resolved_conflicts;
+
+-- 5.2 Validating the combined interaction view
+
+-- Has the combination of non-conflicting and resolved interaction records preserved one record per unique 
+-- user-video-timestamp combination?
+
+SELECT 
+	COUNT(*) AS total_records,
+	COUNT(*) FILTER(
+		WHERE is_conflicting=0
+	)AS non_conflicting_records,
+	COUNT(*) FILTER(
+		WHERE is_conflicting=1
+	)AS conflicting_records,
+	COUNT(DISTINCT
+		(user_id,video_id, time_ms)
+	) AS distinct_interaction_combinations,
+	COUNT(DISTINCT user_id
+	)AS distinct_users
+FROM
+	interactions_combined;
+
+-- The combined view contains 11,611,825 unique user-video-timestamp combinations.
+-- All 154 resolved combinations and 1,000 distinct users were retained without introducing duplicate keys.
+
+-- 5.3 Restoring standardized temporal attributes
+
+-- Reconstruct temporal attributes from time_ms to support chronological sequencing and daily exposure analysis.
+
+CREATE OR REPLACE VIEW interactions_cleaned AS
+WITH additional_converted_timestamp AS (
+    SELECT
+        *,
+        TO_TIMESTAMP(time_ms / 1000.0)
+            AT TIME ZONE 'Asia/Shanghai'
+            AS interactions_timestamp
+    FROM
+        interactions_combined
+)
+SELECT
+    *,
+    EXTRACT(
+        HOUR FROM interactions_timestamp
+    )::INTEGER AS interaction_hour,
+    interactions_timestamp::DATE
+        AS interaction_date
+FROM
+    additional_converted_timestamp;
+
+-- 5.4 Creating the analytical observation window
+
+-- Restrict interactions to the selected 30-day observation period to ensure comparable daily exposure measurements.
+
+CREATE OR REPLACE VIEW interactions_analytical AS
+	SELECT 
+		*
+	FROM 
+		interactions_cleaned
+	WHERE
+		interaction_date 
+		BETWEEN '2022-04-08' AND '2022-05-07';
+
+-- 5.5 Validating the final analytical observation window 
+
+-- Does the analytical view preserve unique interactions, all users and the intended 30-day observation period?
+	
+
+SELECT 
+	COUNT(*) AS total_records,
+	COUNT (DISTINCT
+		(user_id, video_id, time_ms)
+	) AS distinct_interaction_combinations, 
+	COUNT(DISTINCT user_id
+	) AS distinct_users,
+	COUNT(DISTINCT interaction_date
+	)AS distinct_observation_days,
+	MIN(interaction_date)
+	AS earliest_interaction_date, 
+	MAX (interaction_date)
+	AS latest_interaction_date,
+	COUNT(*) FILTER(
+		WHERE is_conflicting=0
+	)AS non_conflicting_records, 
+	COUNT(*) FILTER(
+		WHERE is_conflicting=1
+	)AS resolved_conflicting_records
+FROM
+	interactions_analytical;
+
+-- 5.6 Final analytical dataset findings and decisions
+
+-- Findings
+-- Combining non-conflicting and resolved interactions produced 11,611,825 unique user-video-timestamp combinations.
+-- Applying the selected 30-day observation window retained 11,202,839 interaction records across all 1,000 users. 
+-- The final analytical dataset contains 11,202,687 non-conflicting records and 152 resolved conflicting records. 
+
+-- Validation
+-- The total record count matches the number of distinct user-video-timestamp combinations, confirming interaction uniqueness.
+-- All 30 observation days are represented, spanning April 8 through May 7, 2022. 
+
+-- Analytical decisions
+-- Use interactions_analytical for exploratory analysis and recommendation fatigue analysis.
+-- Preserve interactions_cleaned for reproducibility and sensitivity analysis.
+-- Count each resolved interaction once for exposure analysis.
+-- Exclude NULL values only from the engagement metrics that use the affected attributes.
+-- Keep is_conflicting to identify resolved interactions for data quality and sensitivity checks.
