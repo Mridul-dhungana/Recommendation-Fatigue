@@ -106,9 +106,9 @@ SELECT
 	AND video_duration IS NOT NULL
 	) AS available_metadata_and_zero_interaction_duration
 FROM
-	interactions_enriched
+	interactions_enriched;
 
--- Of the 900,566 interactions with missing vieo_duration, 900,588 also recorded zero duration_ms. 
+-- Of the 900,566 interactions with missing vieo_duration, 900,558 also recorded zero duration_ms. 
 -- The two duration attributes exhibit substantial overlap, although discrepancies remain
 
 -- Findings
@@ -403,4 +403,439 @@ ORDER BY
 -- ========================================================================================================================================================================
 
 -- Objective
+-- Calculate the elapsed time between consecutive exposure occasions involving the same user and creator within a single calendar day.
+
+-- Rationale
+-- Repeated creator exposure may influence user engagement differently depending on the time between exposures. 
+-- Multiple videos from the same creator may share an identical timestamp. Calculating time intervals at the exposure occasion level prevents artificial zero-time gaps.
+
+-- 3.1 Identifying distinct creator exposure occasions
+
+SELECT 
+	DISTINCT
+		user_id,
+		author_id,
+		interaction_date,
+		time_ms, 
+		daily_creator_exposure_number,
+		daily_creator_exposure_group
+FROM
+	interactions_grouped
+
+-- 3.2 Identifying previous creator exposure timestamps and validating it
+
+-- What was the timestamp of the previous exposure occasion involving the same user and creator within the same calendar day?
+
+CREATE OR REPLACE VIEW distinct_exposure_history AS
+WITH distinct_exposures AS(	
+	SELECT 
+		DISTINCT
+			user_id,
+			author_id,
+			interaction_date,
+			time_ms, 
+			daily_creator_exposure_number,
+			daily_creator_exposure_group
+	FROM
+		interactions_grouped
+)
+SELECT 
+	*, 
+LAG (time_ms) OVER(
+	PARTITION BY 
+		user_id, 
+		author_id, 
+		interaction_date
+	ORDER BY 
+		time_ms
+	 )AS previous_exposure_time_ms
+FROM
+	distinct_exposures;
+
+
+
+SELECT 
+	COUNT (*) AS 
+		total_exposure_occasions,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number = 1
+	)AS first_exposure_occasions,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number > 1
+	) AS repeated_exposure_occasions,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number = 1
+	AND previous_exposure_time_ms IS NOT NULL
+	)AS invalid_first_exposures,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number > 1
+	AND previous_exposure_time_ms IS NULL
+	)AS invalid_repeated_exposures,
+	COUNT(*) FILTER(
+	WHERE previous_exposure_time_ms >= time_ms
+	)AS invalid_chronological_order
+FROM
+	distinct_exposure_history;
+
+-- Findings
+
+-- 11,201,922 distinct exposure occasions were identified, comprising 10,211,778 first exposures and 990,144 repeated exposures.
+-- All first exposures contained NULL previous exposure timestamps as expected.
+-- All repeated exposures contained a preceding timestamp strictly earlier than the current exposure timestamp. 
+-- No chronological inconsistencies were identified. 
+
+-- 3.3 Calculating  elapsed time between consecutive creator exposures.
+
+-- How much time has elapsed since the previous exposure to the same creator within the same calendar day
+
+SELECT 
+	*,
+	(time_ms - previous_exposure_time_ms)
+	AS exposure_gap_ms,
+	(time_ms - previous_exposure_time_ms)/1000.0
+	AS exposure_gap_seconds, 
+	(time_ms - previous_exposure_time_ms)/60000.0
+	AS exposure_gap_minutes
+FROM
+	distinct_exposure_history;
+
+-- Analytical decision
+
+-- Exposure intervals were calculated in milliseconds, seconds, and minutes to support subsequent analysis.
+-- First exposure occasions retain NULL intervals because no preceding exposure exists within the same calendar day.
+-- Fractional precision was preserved to avoid information loss during subsequent interval classification and analysis. 
+
+-- 3.4 Investigating the distribution of exposure intervals
+
+-- How are time intervals betweeen consecutive creator exposures distributed within the same calendar day?
+-- Understanding the distribution of exposure intervals will inform the selection of meaningful interval groups for subsequent engagement analysis
+
+-- Rationale
+-- Exceptionally long exposure intervals may invluence the arithmetic mean. 
+-- Both the mean and median are calculated to assess central tendency, while percentiles provide additional insight into the distribution and 
+--   potential skewness of exposure intervals 
+
+-- SQL Implementations
+
+WITH exposure_intervals AS(
+	SELECT 
+		*,
+		(time_ms - previous_exposure_time_ms)
+		AS exposure_gap_ms,
+		(time_ms - previous_exposure_time_ms)/1000.0
+		AS exposure_gap_seconds, 
+		(time_ms - previous_exposure_time_ms)/60000.0
+		AS exposure_gap_minutes
+	FROM
+		distinct_exposure_history
+)
+SELECT
+	COUNT(exposure_gap_minutes) AS
+		total_measurable_intervals,
+	MIN(exposure_gap_minutes) AS
+		minimum_gap_minutes,
+	MIN(exposure_gap_ms) AS
+		minimum_gap_ms,
+	AVG (exposure_gap_minutes) AS
+		average_gap_minutes,
+	PERCENTILE_CONT (0.25)
+		WITHIN GROUP (
+			ORDER BY exposure_gap_minutes
+		) AS p25_gap_minutes,
+	PERCENTILE_CONT (0.50)
+		WITHIN GROUP (
+			ORDER BY exposure_gap_minutes
+		) AS median_gap_minutes,
+	PERCENTILE_CONT (0.75)
+		WITHIN GROUP (
+			ORDER BY exposure_gap_minutes
+		) AS p75_gap_minutes,
+	PERCENTILE_CONT (0.90)
+		WITHIN GROUP (
+			ORDER BY exposure_gap_minutes
+		) AS p90_gap_minutes,
+	PERCENTILE_CONT (0.95)
+		WITHIN GROUP (
+			ORDER BY exposure_gap_minutes
+		) AS p95_gap_minutes,
+		MAX(exposure_gap_minutes) / 60.0 AS 
+		maximum_gap_hours
+FROM
+	exposure_intervals
+
+-- Findings
+
+-- A total of 990,144 measurable exposure intervals were identified.
+-- Exposure intervals ranged from 1 millisecond to approximately 23 hours and 57 minute.
+-- The mean exposure interval was 242.67 minutes, compared witha median of 133.10 minutes. 
+-- Approximately 25% of repeated exposures occured within 30.97 minutes,while 75% occured within 368.07 minutes. 
+-- The substantial difference between the mean and the median, together with the extended upper tail, indicates a right-skewed distribution
+
+-- Analytical decision
+-- The median was selected as the primary measure of typical exposure spacing due to its lower sensitivity to exceptionally long exposure intervals. 
+-- Observed percentiles will inform the constriction of exposure interval groups for subsequent analysis. 
+
+-- 3.4.1 Investigating exceptionally short exposure intervals
+
+-- How frequently do consecutive creator exposures occur within exceptionally short time intervals?
+
+WITH short_exposure_intervals AS(
+	SELECT
+		*,
+		(time_ms - previous_exposure_time_ms)
+			AS exposure_gap_ms
+	FROM
+		distinct_exposure_history
+),
+exposure_calc AS (
+	SELECT 
+		COUNT(exposure_gap_ms) AS total_number,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 1000
+		)AS below_1_second,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 5000
+		)AS below_5_second,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 10000
+		)AS below_10_second,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 30000
+		)AS below_30_second,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 60000
+		)AS below_1_minute,
+		COUNT(*) FILTER(
+		WHERE exposure_gap_ms < 300000
+		)AS below_5_minute
+	FROM 
+		short_exposure_intervals
+)
 	
+	SELECT 
+		below_1_second,
+		ROUND(
+			below_1_second * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_1_second_pct,
+		below_5_second,
+		ROUND(
+			below_5_second * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_5_second_pct,
+		below_10_second,
+		ROUND(
+			below_10_second * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_10_second_pct,
+		below_30_second,
+		ROUND(
+			below_30_second * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_30_second_pct,
+		below_1_minute,
+		ROUND(
+			below_1_minute * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_1_minute_pct,
+		below_5_minute,
+		ROUND(
+			below_5_minute * 100.0 / 
+				NULLIF(total_number,0), 2
+			)AS below_5_minute_pct
+	FROM
+		exposure_calc;
+
+-- Findings
+
+-- Of the 990,144 measurable exposure intervals, 1,078 (0.11%) occured less than one second apart. 
+-- 13,282 intervals (1.34% occurred less than one minute apart.
+-- 38,785 intervals (3.92%) occurred less than five minutes apartm.
+-- Exceptionally short exposure intervals represented a relatively small proportion of repeated exposures. 
+
+-- Analytical decision
+
+-- All positive exposure intervals were retained due to insufficient evidencen that exceptionally short intervals represent erroneous observations. 
+-- The original exposure intervals were preserved to support subsequent sensitivity analysis. 
+
+
+-- 3.5 Grouping exposure intervals
+
+-- Objective
+-- Categorise elapsed time between consecutive creator exposures to investigate the relationship between exposure spacing and user engagement.
+
+-- Rationale
+-- Exposure intervals demonstrated a right-sjewed distribution, with a median of 133.10 minutes and a mean of 242.67 minutes.
+-- Interval boundaries were informed by the observed distribution, percentile values and the prevalence of exceptionally short exposure intervals. 
+-- First exposures are classified seperately because they have no preceding exposure within the same day. 
+
+CREATE OR REPLACE VIEW creator_exposure_grouped_intervals AS
+WITH exposure_intervals AS(
+	SELECT 
+		*,
+		(time_ms - previous_exposure_time_ms)
+		AS exposure_gap_ms,
+		(time_ms - previous_exposure_time_ms)/1000.0
+		AS exposure_gap_seconds, 
+		(time_ms - previous_exposure_time_ms)/60000.0
+		AS exposure_gap_minutes
+	FROM
+		distinct_exposure_history
+),
+grouped_exposure_intervals AS(
+	SELECT 
+		*,
+	CASE
+		WHEN exposure_gap_minutes IS NULL
+			THEN 'first_exposure'
+
+		WHEN exposure_gap_minutes < 5
+			THEN 'Under_5_minutes'
+
+		WHEN exposure_gap_minutes < 30
+			THEN '5-30_minutes'
+
+		WHEN exposure_gap_minutes < 120
+			THEN '30mins_2_hours'
+
+		WHEN exposure_gap_minutes < 360
+			THEN '2-6hours'
+
+		WHEN exposure_gap_minutes < 720
+			THEN '6-12hours'
+
+		ELSE '12+ hours'
+
+		END AS exposure_interval_group
+	FROM
+		exposure_intervals
+)
+SELECT 
+	*
+FROM
+	grouped_exposure_intervals;
+
+-- 3.5.1 Validating exposure interval groups 
+
+-- Have exposure intervals been assigned to the intended categories while preserving exposure occasions and maintaining appropriate interval boundaries?
+
+SELECT 
+	exposure_interval_group, 
+	COUNT(*) AS
+		Total_exposure_occasions,
+	ROUND(
+		COUNT(exposure_gap_minutes) * 100.0/ 
+		NULLIF(
+			SUM(COUNT(exposure_gap_minutes)) OVER(),0
+		),2
+	)AS exposure_interval_pct,
+	MIN(exposure_gap_minutes) AS
+		minimum_interval,
+	MAX(exposure_gap_minutes) AS
+		maximum_interval,
+	AVG(exposure_gap_minutes) AS
+		average_interval,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	COUNT(DISTINCT author_id) AS
+		distinct_creators
+FROM
+	creator_exposure_grouped_intervals
+GROUP BY 
+	exposure_interval_group
+ORDER BY 
+	MIN(exposure_gap_minutes) NULLS FIRST;
+
+-- Findings
+
+-- All 11,201,922 exposure occasions were preserved acrosss seven mutually exclusive exposure categories. 
+-- 10,211,778 first exposure occasions reatined NULL exposure intervals. 
+-- All 990,144 repeated exposure occasions were assigned to the intended exposure interval groups. 
+-- The 2-6 hour interval group contained the largest number of repeated exposure occasions, accounting for 26.61% of measurable intervals.
+-- Although intervals below five minutes represented only 3.92% of measurable intervals, they involved 874 distinct users. 
+-- All interval groups satisfied their intended minimum and maximum boundaries.
+
+
+-- Analytical decision
+
+-- All seven exposure interval categories were retained for subsequent engagement analysis.
+-- Original continuous exposure intervals were preserved to support alternative grouping strategies and sensitive analysis. 
+
+
+-- 3.6 Integrating exposure intervals into the intercation-level analytical dataset
+
+-- Objective
+
+-- Associate each interaction record with its corresponding exposure interval features.
+
+-- Rationale
+-- Exposure intervals were calculated at the distinct exposure occasion level to prevent artificial zero-time gaps arising from identical timestamps.
+-- Integrating these features back into the interaction dataset enables subsequent analysis of exposure frequency,exposure spacing and user engagement while preserving individual interaction records
+
+-- Implementation
+
+CREATE OR REPLACE VIEW interactions_with_exposure_features AS
+SELECT 
+	i.*,
+	e.previous_exposure_time_ms,
+	e.exposure_gap_ms,
+	e.exposure_gap_seconds,
+	e.exposure_gap_minutes,
+	e.exposure_interval_group
+FROM
+	interactions_grouped as i
+LEFT JOIN
+	creator_exposure_grouped_intervals as e
+ON
+	i.user_id= e.user_id
+AND 
+	i.author_id= e.author_id
+AND
+	i. interaction_date= e.interaction_date
+AND
+	i.time_ms= e.time_ms;
+
+
+-- 3.7 Validating the integrated analytical dataset
+
+-- Has the integration of exposure interval features preserved interaction uniqueness, user coverage and exposure occasions while correctly associating each 
+--	 interaction with its corresponding exposure interval?
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(DISTINCT(user_id,video_id,time_ms)) AS
+		distinct_user_video_timestamp_combinations,
+	COUNT (DISTINCT (user_id,author_id,interaction_date,time_ms)) AS
+		distinct_exposure_occasions, 
+	COUNT( DISTINCT user_id	) AS
+		distinct_users, 
+	COUNT(DISTINCT author_id) AS
+		distinct_creators, 
+	COUNT(DISTINCT exposure_interval_group ) AS
+		distinct_exposure_interval_groups,
+	COUNT(*) FILTER(
+		WHERE exposure_interval_group IS NULL
+	)AS missing_exposure_interval_groups,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number = 1
+		AND exposure_gap_ms IS NOT NULL
+	) AS first_exposure_with_non_null_gaps,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number > 1
+		AND exposure_gap_ms IS NULL
+	) AS repeated_exposures_with_NULL_gaps,
+	COUNT(*) FILTER(
+		WHERE exposure_gap_ms <=0 
+	)AS zero_or_negative_exposure_gaps
+FROM 
+	interactions_with_exposure_features;
+
+-- Findings
+
+-- The integration of exposure itnerval features preserved all 11,202,839 unique interaction records, representing 11,201,922 distinct exposure occasions. 
+-- User and creator coverage remained unchanged at 1000 ussers and 1,373,536 creators. 
+-- All interactions were assigned to one of the seven defined exposure interval categories.
+-- All first exposures reatined NULL exposure gaps, while all repeated exposures contained strictly positive exposure gaps.
+-- No missing exposure interval classifications or chronological inconsistencies were identified.
+
