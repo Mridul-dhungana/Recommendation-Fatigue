@@ -839,3 +839,535 @@ FROM
 -- All first exposures reatined NULL exposure gaps, while all repeated exposures contained strictly positive exposure gaps.
 -- No missing exposure interval classifications or chronological inconsistencies were identified.
 
+-- ================================================================================================================================================================
+-- 4. Engineering user engagement features
+-- ================================================================================================================================================================
+
+-- Objective
+-- Construct and evaluate user engagement features to investigate the relationship between repeated creator exposure and subsequent user engagement. 
+
+-- Rationale
+-- User engagement is multidimensional and maybe reflected through viewing behavious, explicit interactions and negative feeback.
+-- Evaluating multiple engagement indicators enables investigation of whether different forms of engagement exhibit different patterns across exposure frequencies and exposure intervals
+
+-- 4.1 Assessing engagement indicator completeness
+
+-- Are engagement indicators sufficiently complete following duplicate removal, conflict resolution, and exposure feature integration?
+
+-- Rationale
+-- Conflicting interaction attributes were previously assigned NULL values during data cleanin. 
+-- Assessing indicator completeness establishes the appropriate denominator for each engagement metric.
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records, 
+	COUNT(*) FILTER (
+	WHERE is_click IS NULL
+	) AS missing_click_indicators,
+	COUNT(*) FILTER (
+	WHERE is_like IS NULL
+	) AS missing_like_indicators,
+	COUNT(*) FILTER (
+	WHERE is_follow IS NULL
+	)AS missing_follow_indicators,
+	COUNT(*) FILTER(
+	WHERE is_comment IS NULL
+	)AS missing_comment_indicators,
+	COUNT (*) FILTER(
+	WHERE is_forward IS NULL
+	) AS missing_forward_indicators,
+	COUNT(*) FILTER (
+	WHERE is_hate IS NULL
+	)AS missing_hate_indicators,
+	COUNT(*) FILTER (
+	WHERE long_view IS NULL
+	) AS missing_long_view_indicators,
+	COUNT(*) FILTER (
+	WHERE is_profile_enter IS NULL
+	) AS missing_profile_entry_indicators,
+	COUNT(*) FILTER (
+	WHERE play_time_ms IS NULL
+	)AS missing_playback_time,
+	COUNT(*) FILTER (
+	WHERE duration_ms IS NULL
+	)AS missing_video_duration,
+	COUNT(*) FILTER (
+	WHERE profile_stay_time IS NULL
+	)AS missing_profile_stay_time,
+	COUNT(*) FILTER (
+	WHERE comment_stay_time IS NULL
+	) AS missing_comment_stay_time
+FROM 
+	interactions_with_exposure_features;
+
+-- Findings
+
+-- All 12 engagement-related attributes were assessed across 11,202,839 interaction records.
+-- A total of 210 missing attribute values were identified across the evaluated engagement-related columns. 
+-- Playback time exhibited the highest missing count, with 119 missing values
+-- Comment and negative feedback indicators, video duration and profile stay time contained no NULL values.
+-- All evaluated attributes demonstrated completeness exceeding 99.99%.
+
+-- Analytical decisions
+
+-- All interaction records were retained for subsequent engagement analysis.
+-- Engagement rates will be calculated using metric-specific non-NULL denominators.
+-- Missing engagement attributes will remain NULL without imputation. 
+-- Watch-time ratio calculations will require positive video duration and non-Null playback time.
+
+-- 4.2 Investigating baseline engagement rates
+
+-- What proportion of observed interactions resulted in each measurable engagement outcome?
+
+-- Rationale
+-- Establishing baseline engagement rates provides a reference for subsequent comparisons across creator exposure frequencies and exposure intervals.
+-- Each engagement rate is calculated using its respective non-NULL observations
+
+-- As these engagement metrics have binary values, we can calculate the percentage using its AVG. 
+
+SELECT 
+	ROUND(
+		AVG(is_click) * 100.0, 4
+	)AS click_rate_pct,
+	ROUND(
+		AVG(is_like) * 100.0 , 4
+	)AS like_rate_pct,
+	ROUND(	
+		AVG(is_follow) * 100.0, 4
+	)AS follow_rate_pct,
+	ROUND(
+		AVG(is_comment) * 100.0 , 4
+	)AS comment_rate_pct,
+	ROUND(
+		AVG(is_forward) * 100.0, 4
+	)AS forward_rate_pct,
+	ROUND(
+		AVG(is_hate) * 100.0 , 4
+	)AS negative_feedback_rate_pct,
+	ROUND(
+		AVG(long_view) * 100.0 ,4
+	) AS long_view_rate_pct,
+	ROUND(
+		AVG(is_profile_enter) * 100.0, 4
+	)AS profile_entry_rate_pct
+FROM
+	interactions_with_exposure_features;
+
+-- Findings
+
+-- Clicks and long views were the most frequently observed engagement outcomes, with baseline rates of 37.9971% and 26.3695%, respectively.
+-- Profile entry and like rates were 1.7896% and 1.5629%, respectively. 
+-- Comments, follows, fowards occurred less frequently, with baseline rates or 0.2662%, 0.0979%, and 0.787% respectively. 
+-- Negative feedback was recorded in 0.0953% of valid interaction records. 
+
+-- Analytical implications
+
+-- Click and long-view rates will be considered as candidate primary engagement metrics due to their relatively high observed frequencies.
+-- Less frequent engagement outcomes will be retained for supplementary analysis, subject to sufficient observations within each exposure group. 
+-- Baseline engagement rates will serve as descriptive reference points for subsequent comparisons. 
+
+-- 4.3 Investigating viewing time and video duration
+
+-- Analytical question
+-- What is the relationship between recorded playback time and video duration for analytical dataset?
+
+-- Rationale
+-- Constructing a reliable watch-time ration requires identifying missing playback values, zero-duration records, and instances where recorded playback time exceeds video duration.
+-- Understanding the prevalence of these conditions will inform the construction and treatment of subsequent viewing engagement features. 
+
+-- 4.3.1 Assessing watch-time ration eligibility
+
+-- What proportion of interaction records contain sufficient information to calculate a valid watch-time ratio?
+
+WITH watch_time_eligibility AS(
+	SELECT
+		COUNT(*) AS 
+			total_interaction_records,
+		COUNT(*) FILTER(
+		WHERE play_time_ms IS NULL
+		)AS missing_playback_time, 
+		COUNT(*) FILTER(
+		WHERE duration_ms IS NULL
+		) AS missing_video_duration,
+		COUNT(*) FILTER(
+		WHERE play_time_ms=0
+		)AS zero_playback_time,
+		COUNT(*) FILTER(
+		WHERE duration_ms=0
+		)AS zero_video_duration,
+		COUNT(*) FILTER(
+		WHERE play_time_ms < 0
+		)AS negative_playback_time,
+		COUNT(*) FILTER(
+		WHERE duration_ms < 0
+		)AS negative_video_duration, 
+		COUNT(*) FILTER(
+		WHERE play_time_ms >=0 
+			AND duration_ms >0 
+		) AS eligible_interactions,
+		COUNT(*) FILTER (
+	    WHERE play_time_ms IS NULL
+	    AND duration_ms = 0
+		) AS missing_playback_and_zero_duration
+	FROM
+		interactions_with_exposure_features
+)
+
+SELECT 
+	*,
+	(total_interaction_records - eligible_interactions) AS
+		ineligible_interactions, 
+	ROUND(
+		eligible_interactions * 100.0 / 
+			NULLIF (total_interaction_records, 0),2 
+	)AS eligibility_pct
+FROM 
+	watch_time_eligibility;
+
+-- Fidings
+
+-- Of the 11,202,839 interaction records, 10,301,847 (91.96%) were eligible for watch-time ratio calculation.
+-- 900,992 interactions(8.04%) were ineligible due to zero video duration, missing playback time, or both.
+-- Zero video duration was identified in 900,876 records, while 119 records contained missing playback time. 
+-- No negative playback time, negative video duration or missing duration_ms values were identified.
+-- 2,259,979 interactions recorded zero playback time. 
+-- Three interactions contained both mjissing playback time and zero video duration.
+
+-- Analytical decisions
+
+-- Watch-time ratios will be calculated exclusively for interactions with non-negative playback time and positive video duration.
+-- Zero playback time will be retained for interactions with valid video duration to avoid inflating average watch-time rations. 
+-- Ineligible interactions will remain available for other engagement and exposure analyses. 
+
+
+-- 4.3.2 Investigating playback relative to video duration
+
+-- How are eligible interactions distributed according to playback time relative to video duration?
+
+-- Rationale
+
+-- Understanding the prevalence of playback exceeding video duration will inform the construction and treatment of watch-time ratio features. 
+
+WITH playback_classification AS(
+	SELECT 
+		CASE
+			WHEN play_time_ms = 0
+			THEN 'zero_playback'
+			
+			WHEN play_time_ms < duration_ms
+			THEN 'partial_playback'
+			
+			WHEN play_time_ms = duration_ms
+			THEN 'equal_to_duration'
+
+		ELSE 'exceeds_duration'
+	END 
+	  AS playback_category
+	FROM
+		interactions_with_exposure_features
+	WHERE 
+		play_time_ms >=0
+	AND
+		duration_ms > 0
+)
+	
+SELECT 
+	playback_category,
+	COUNT(*) AS
+		total_interactions, 
+	ROUND(
+		COUNT(*) * 100.0 /
+		NULLIF(SUM(COUNT(*)) OVER(),0),2
+	)AS interactions_pct
+FROM
+	playback_classification
+GROUP BY 
+	playback_category
+ORDER BY
+	total_interactions DESC;
+
+-- Findings
+
+-- All 10,301,847 eligible interactions were classififed into four mutually exclusive playback categories.
+-- Partial playback represented the largest category, accounting for 64.02% of eligible interactions. 
+-- Zero playback accounted for 19.43% of eligible interactions.
+-- Playback exceeded video duration in 1,705,120 interactions, representing 16.55% of eligible records. 
+-- Only 198 interactions recorded playback time  exactly equal to video duration. 
+-- Playback exceeding video duration may reflect repeated viewing, automatic looping or underlying logging behaviour.  
+--		The available data cannot establish the precise cause.
+
+-- Analytical decisions
+
+-- Interactions with playback exceeding video duration will be retained.
+-- Both uncapped and capped watch-time rations will be constructed to support comparative analysis.
+-- Exact equality between playback time and video duration will not be used as the sole indicator of completion. 
+
+
+-- 4.4 Engineering watch-time ratio features
+
+-- Objective 
+
+-- Construct continuous viewing engagement features to measure recorded playback time relative to video duration.
+
+-- Rationale
+
+-- Binary engagement indicators provide limited information about the extent of viewing engagement.
+-- Watch-time ratios provide a continuous measure of playback relative to video duration, allowing comparisons acrosss videos of different lengths.
+-- Previous analysis identified that 16.55% of eligible interactions recorded playback exceeding video duration.
+-- Both uncapped and capped watch-time ratios will be constructed to preserve original playback behaviour while supporting sensitivity analysis.
+
+-- Analytical decisions
+
+-- All interaction records will be retained to preserve exposure sequencing and other engagement indicators. 
+-- Watch-time ratios will be calculate exclusively for interactions with non-negative playback time and positive video duration.
+-- Ineligible interactions will receive NULL watch-time ratios.
+-- Zero playback time will be retained as a valid engagement observation when video duration is positive. 
+
+CREATE OR REPLACE VIEW interactions_with_engagement_features AS
+WITH watch_time_features AS(
+	SELECT
+		*,
+		CASE
+			WHEN play_time_ms >= 0
+				AND duration_ms  > 0
+				THEN 1
+			ELSE 0
+		END AS watch_time_eligible,
+		
+		CASE
+			WHEN play_time_ms >= 0
+				AND duration_ms > 0
+				THEN play_time_ms * 1.0 / duration_ms
+			ELSE NULL
+		END AS watch_time_ratio
+	FROM 
+		interactions_with_exposure_features		
+)
+
+SELECT
+	*,
+	CASE
+		WHEN watch_time_eligible = 1
+			THEN LEAST(watch_time_ratio, 1.0)
+		ELSE NULL
+	END AS watch_time_ratio_capped,
+
+	CASE
+		WHEN  watch_time_eligible= 0
+			THEN NULL 
+		WHEN watch_time_ratio > 1
+			THEN 1
+		ELSE 0
+	END AS is_excess_playback
+
+FROM
+	watch_time_features;
+
+
+-- 4.4.2 Validating watch-time engagement features
+
+-- Have watch-time engagement features been constructed consistently with the established eligibility criteria while preserving interaction records and maintaining valid ratio boundaries?
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible = 1
+	)AS eligible_interactions, 
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible = 0
+	)AS ineligible_interactions,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback = 1
+	) AS excess_playback,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback = 0
+	)AS non_excess_playback,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback IS NULL
+	) AS missing_excess_playback_indicators,
+	COUNT(*) FILTER (
+		WHERE watch_time_ratio < 0
+	)AS negative_ratios, 
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio_capped > 1
+	)AS capped_ratios_exceeding_1,
+	COUNT (*) FILTER(
+		WHERE watch_time_ratio_capped > watch_time_ratio
+	) AS capped_ratio_exceeding_original,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio <= 1
+			AND watch_time_ratio_capped
+				IS DISTINCT FROM  watch_time_ratio
+	)AS incorrectly_modified_ratios,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible = 1
+			AND watch_time_ratio IS NULL
+	)AS eligible_records_with_missing_ratios, 
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible = 0
+			AND watch_time_ratio IS NOT NULL
+	) AS ineligible_records_with_populated_ratios
+FROM
+	interactions_with_engagement_features;
+	
+-- Validating Findings
+
+-- All 11,202839 interaction records were retained. 
+-- 10,301,847 interactions were eligible for watch-time ratio calculations, while 900,992 were ineligible.
+-- 1,705,120 eligible interactions exhibited playback exceeding the recorded viddeo duraation.
+-- No negative watch-time ratios identified. 
+-- No capped watch-time ratios exceeded 1 or their corresponding original ratios.
+-- Original watch-time rations at or below 1 remained unchanged following capping.
+-- All eligible interactions contained watch-time ratios, while ineligible interactions retained NULL ratios.
+-- The number of NULL excess playback indicators matched the number of ineligible interactions. 
+
+
+-- 4.5 Investigating the distribution of watch-time ratios
+
+-- How does capping watch-time ratios at 1 affect their distribution and measures of central tendency?
+
+-- Analytical Rationale
+
+-- Approximately 16.55% of eligible interactions exhibited playback exceeding the recorded video duration. 
+-- Comparing the distributions of capped and uncapped watch-time ratios will help assess the influence of excess playback on aggregate engagement metrics. 
+
+WITH watch_time_distribution AS(
+	SELECT 
+		COUNT(*) AS 
+			total_eligible_interactions,
+		MIN (watch_time_ratio) AS
+			minimum_watch_time_ratio,
+		MIN	(watch_time_ratio_capped) AS
+			minimum_watch_time_ratio_capped,
+		ROUND(	
+		AVG(watch_time_ratio), 4
+		)AS average_watch_time_ratio, 
+		ROUND(
+		AVG(watch_time_ratio_capped),4
+		) AS average_watch_time_ratio_capped,
+		MAX (watch_time_ratio) AS
+			maximum_watch_time_ratio,
+		MAX	(watch_time_ratio_capped) AS
+			maximum_watch_time_ratio_capped,
+		PERCENTILE_CONT(
+			ARRAY[0.25,0.50,0.75,0.90,0.95,0.99]
+		) WITHIN GROUP(
+			ORDER BY watch_time_ratio
+		)AS uncapped_percentiles,
+
+		PERCENTILE_CONT(
+			ARRAY[0.25,0.50,0.75,0.90,0.95,0.99]
+		) WITHIN GROUP (
+			ORDER BY watch_time_ratio_capped
+		) As capped_percentiles
+	FROM
+		interactions_with_engagement_features
+	WHERE
+		watch_time_eligible = 1
+)
+	
+SELECT 
+	total_eligible_interactions, 
+	minimum_watch_time_ratio,
+	minimum_watch_time_ratio_capped,
+	maximum_watch_time_ratio,
+	maximum_watch_time_ratio_capped,
+	average_watch_time_ratio,
+	average_watch_time_ratio_capped,
+	ROUND(
+		uncapped_percentiles[1]:: NUMERIC, 4
+	)AS p25_uncapped,
+	ROUND(
+		capped_percentiles[1]:: NUMERIC, 4
+	)AS p25_capped,
+	
+	ROUND(
+		uncapped_percentiles[2]:: NUMERIC, 4
+	)AS median_uncapped,
+	ROUND(
+		capped_percentiles[2]:: NUMERIC, 4
+	)AS median_capped,
+	
+	ROUND(
+		uncapped_percentiles[3]:: NUMERIC, 4
+	)AS p75_uncapped,
+	ROUND(
+		capped_percentiles[3]:: NUMERIC, 4
+	)AS p75_capped,
+	
+	ROUND(
+		uncapped_percentiles[4]:: NUMERIC, 4
+	)AS p90_uncapped,
+	ROUND(
+		capped_percentiles[4]:: NUMERIC, 4
+	)AS p90_capped,
+	
+	ROUND(
+		uncapped_percentiles[5]:: NUMERIC, 4
+	)AS p95_uncapped,
+	ROUND(
+		capped_percentiles[5]:: NUMERIC, 4
+	)AS p95_capped,
+
+	ROUND(
+		uncapped_percentiles[6]:: NUMERIC, 4
+	)AS p99_uncapped,
+	ROUND(
+		capped_percentiles[6]:: NUMERIC, 4
+	)AS p99_capped
+
+FROM
+	watch_time_distribution;
+
+-- Findings
+
+-- A total of 10,301,847 eligible interactions were included in the watch-time ratio distribution analysis.
+-- Uncapped watch-time ratios exhibited a right-skewed distribution, with a mean of approxitely 42.22% and a median of 11.24%.
+-- The 90th, 95th. and 99th percentiles reached 110.83%, 152.79%, and 313.20%, respectively. 
+-- The maximum observed watch-time ratio reached approximately 130.74 times the recorded video duration, including extreme excess playback.
+-- Capping watch-time ratios at 1 reduced the mean from 42.22% to 32.09%, representing a reduction of 10.13 percentage points.
+-- The 25th, 50th  and 75th percentiles remained unchanged following capping.
+-- The distribution remained right-skewed even after capping, with the mean continuing to exceed the median considerably.
+
+-- 4.5.1  Investigating extreme watch-time ratios
+
+-- Are extreme watch-time ratios associated with unusally short video durations, prolonged playback time or a combination of both?
+
+SELECT
+	user_id,
+	video_id,
+	author_id,
+	duration_ms, 
+	play_time_ms,
+	watch_time_ratio,
+	watch_time_ratio_capped,
+	is_excess_playback
+FROM 
+	interactions_with_engagement_features
+WHERE
+	watch_time_eligible = 1
+ORDER BY 
+	watch_time_ratio DESC
+LIMIT 20;
+	
+
+-- Findings
+
+-- The 20 highest watch-time ratios were associated with videos ranging from approximately 3.54 seconds to 8.79 seconds in duration. 
+-- Recorded playback time ranged from approximately 2.86 to 14.79 minutes.
+-- Watch-time rations ranged from 93.58 to 130.74 times the recorded video duration.
+-- All 20 observations involved video shorter than 10 seconds. 
+-- These findings indicate that the most extreme watch-time ratios resulted from a combination of short video duration and prolonged playback.
+-- The underlying causes of prolonged playback cannot be established from the available data. 
+
+-- Analytical Decision
+
+-- Extreme watch-time ratios will be retained becuase the available evidence is insufficient to classify these observation as erroneous records.
+-- The capped watch-time ratio will serve as the primary duration-normalized engagement metric to limit the influence of excess playback.
+-- Both mean and median capped watch-time ratios will be reported during subsequent analyses.
+-- Uncapped watch-time ratios will be retained for sensitivity analysis.
+-- Excess playback will be examined seperately as a supplementary engagement indicator. 
+
+
+-- 4.6 Selection and Classification of Engagment Metric 
