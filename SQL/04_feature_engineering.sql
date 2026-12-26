@@ -1543,4 +1543,196 @@ GROUP BY
 	e.video_id,
 	e.time_ms,
 	e.tab;
+
+-- Findings
+
+-- The interaction with a missing recommendation surface identifier was tracked back to two records in the original interaction dataset.
+-- Both records shared the same user_id, video_id and time_ms but contained conflicting tab identifiers of 0 and 1. 
+-- The Null value originated from the conflict resolution process implemented during data cleaning.
+-- This confirms that the previously established conflict resolution logic functioned as intended for this interaction.
+
+-- Analytical Decision
+
+-- The affected interaction will be retained in the analytical dataset to preserve interaction and creator exposure history.
+-- It will be excluded from recommendation surface-specific comparisons because its original surface cannot be reliably determined.
+-- No imputation will be performed to avoid introducing unsupported assumptions.
+
+-- 4.7.2 Comparing Baseline Engagement Rates Across Recommendation Surfaces
+
+-- How do basline engagement rates differ across recommendation surfaces?
+
+-- Analytical Rationale
+-- Differences in engagement behaviour across recommendation surfaces may influence the observed relationship between repeated creaotr exposure and user engagement.
+-- Assessing surface-specific engagement rates will help determine whether recommendation surfaces should be accounted for in subsequent analyses.
+
+SELECT
+	tab, 
+	COUNT(*) AS
+		total_interactions,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	SUM(watch_time_eligible) AS
+		eligible_interactions,
+	ROUND(
+	AVG(is_click) * 100.0, 4
+	)AS click_rate_pct,
+	ROUND(
+	AVG (long_view) * 100.0, 4
+	)AS long_view_rate_pct,
+	ROUND(
+	AVG(watch_time_ratio_capped) * 100.0, 4
+	)AS avg_capped_watch_time_pct,
+	ROUND(
+		(PERCENTILE_CONT(0.50)
+			WITHIN GROUP (
+				ORDER BY watch_time_ratio_capped
+			)):: NUMERIC * 100.0 , 4
+	) AS median_capped_watch_time_pct,
+
+	ROUND(
+	AVG(is_like) * 100.0, 4
+	)AS like_rate_pct,
+	ROUND(
+	AVG(is_hate) * 100.0, 4 
+	)AS negative_feedback_rate_pct,
+	ROUND(
+	AVG(is_profile_enter)* 100.0, 4
+	)AS profile_entry_rate_pct,
+	ROUND(
+	AVG(is_follow) * 100.0, 4
+	)AS follow_rate_pct,
+	ROUND(
+	AVG(is_comment) * 100.0, 4
+	)AS comment_rate_pct,
+	ROUND(
+	AVG(is_forward) * 100.0, 4
+	)AS forward_rate_pct,
+	ROUND(
+	AVG(is_excess_playback) * 100.0, 4
+	)AS excess_playback_rate_pct
+
+FROM 
+	interactions_with_engagement_features
+WHERE
+	tab IS NOT NULL
+GROUP BY 
+	tab
+ORDER BY 
+	total_interactions DESC;
+
+-- Findings
+
+-- Substantial differences in baseline engagement rates were observed across recommendation surfaces. 
+-- Among the three dominant recommendation surfaces, tab 4 exhibited the highest click rate (56.1253%), long-view rate (42.8423%) and average capped watch-time ratio (45.8795%).
+-- Tab 0 exhibited considerly low engagement, with a click rate of 12.0151%, a long-view rate of 3.9650% and a median capped watch-time ratio of 0%.
+-- Negative feedback rates also varied considerably across recommendation surfaces. 
+-- Tab 0 exhibited a negative feedback rate of 0.3377%, approximately 10.4 times the rate observed on Tab 1 (0.0324%).
+-- Tab 9 and 10 exhibited click rates of 99.5276% and 99.8947%, respectively.
+-- Conversely, Tab 14 recorded a click rate of 0% despite exhibiting a long-view rate of 47.4157%.
+-- These extreme differences raise concerns regarding the comparability of click behaviour across recommendation surfaces. 
+-- However, Tabs 9, 10 and 14 represented only 78, 47 and 4 distinct users, respectively, limiting the generalizability of these findings.
+
+-- Analytical Implications
+
+-- Recommendation surface represents a potential confounding factor in the relationship between repeated creator exposure and user engagement.
+-- Differences in recommendation surface composition across exposure frequency groups could influence aggregate engagement patterns. 
+-- Further investigation is required to establish whether recommendation surface composition varies across daily creator exposure groups. 
+
+-- 4.7.3 Distribution of Recommendation Surfaces Across Daily Creator Exposure Groups
+
+-- Does the distribution of recommendation surfaces change as users encounter the same creator repeatedly within a calendar day?
+
+-- Analytical Rationale
+
+-- Previous findings identified substantial differences in baseline engagement rates across recommendation surfaces. 
+-- Changes in recommendation surface composition across exposure frequency groups could influence aggregate engagement patterns.
+-- Examining these distributions will help identify potential confounding effects when evaluating the recommendation fatigue.
+
+SELECT
+	daily_creator_exposure_group,
+	tab,
+	COUNT(*) AS
+		total_interactions,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	COUNT(DISTINCT author_id) AS
+		distinct_creators,
+	SUM(COUNT(*)) OVER(
+		PARTITION BY daily_creator_exposure_group
+	)AS total_exposure_group_interactions,
+	ROUND(
+		COUNT(*) * 100.0/
+		SUM (COUNT(*)) OVER(
+			PARTITION BY daily_creator_exposure_group
+		), 4
+	) AS surface_share_pct
+FROM
+	interactions_with_engagement_features
+WHERE 
+	tab IS NOT NULL
+GROUP BY 
+	daily_creator_exposure_group,
+	tab
+ORDER BY 
+	MIN(daily_creator_exposure_number),
+	total_interactions DESC;
+
+-- Findings
+
+-- Recommendation surface composition varied considerably aacross daily creator exposure groups.
+-- The proportion of interactions associated with Tab 1 consistently decreased from 67.33% at the first exposure to 31.39% in the 11+ exposure group.
+-- Conversely, the proportion associated with Tab 0 increased from 20.19% at the first exposure to 34.55% in the 11+ exposure group.
+-- Tab 0 became the most represented recommendation surface within the highest exposure group.
+-- The proportion associated with Tab 4 consistently increased from 7.39% at the first exposure to 24.56% in the 11+ exposure group.
+-- These findings demonstrate the repeated creator exposures occur under different recommendation surface compositions. 
+
+-- Analytical Implications
+
+-- Previous findings established substantial differences in baseline engagement rates across recommendation surfaces.
+-- The observed changes in surface composition across exposure groups indicate that aggregate engagement patterns may be influenced by recommendation surface.
+-- The increasing representation of Tab 0, which exhibited relatively low viewing engagement, could contribute to declining aggregate engagement.
+-- Conversely, the increasing representation of Tab 4, which exhibited relatively high viewing engagement, could partially offset such declines.
+-- Recommendation surface should therefore be considered when evaluating the relationship between repeated creator exposure and engagement.
+
+-- 4.7.4 Determining the Analytical Treatment of Recommendation Surfaces
+
+-- How should recommendation surface differences be accounted for when investigating the relationship between repeated creator exposure and engagement?
+
+-- Analytical Rationale
+
+-- Previous findings established that baseline engagement rates vary considerably across recommendation surfaces.
+-- Recommendation surface composition also changes across daily creator exposure groups.
+-- Consequently, aggregate engagement patterns may be influenced by changes in recommendation surface composition, potentially complicating the interpretation of recommendation fatigue.
+
+-- Analytical Decision
+
+-- Three complementary analytical approaches will be adopted during subsequent analysis
+
+-- 1.  Aggregate Analysis
+--	All interaction records will be retained to establish overall engagement patterns across creator exposure frequencies and intervals.
+--	Metric-specific eligibility criteria will continue to be apploed.
+
+-- 2. Stratified Analysis
+--	Engagement patterns will be examined separately within Tabs 1, 0 and 4.
+--	These surfaces collectively account for approximately 94.88% of interaction records and provide substantial user coverage.
+--	Surface-specific comparisons will help assess whether observed engagement patterns persist within individual recommendation surfaces.
+
+-- 3. Sensitivity Analysis
+--	Additional analysis will assess the extent to which changes in recommendation surface composition influence aggregate engagement patterns.
+-- Standardized engagement rates will be compared with unadjusted rates using the same analytical population across the three dominant surfaces.
+
+-- Preservation of Exposure Features
+-- Daily creator exposure numbers and exposure intercals will remain defined across all recommendation surfaces.
+-- Exposure sequences will be preserved during surface-specific analysis to maintain the cumulative daily exposure history of each user-creator combination.
+
+-- Analytical Limitation
+
+-- Accoutning for recommendation surface differences may reduce potential confounding associated with surface composition. 
+-- Observed associations between repeated creator exposure and engement cannot independently establish a casual relationship.
+
+-- ========================================================================================================================================================================================
+-- 5. Final Analytical Dataset Validation
+-- =========================================================================================================================================================================================
+
+
 	
