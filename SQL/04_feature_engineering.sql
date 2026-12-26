@@ -1371,3 +1371,176 @@ LIMIT 20;
 
 
 -- 4.6 Selection and Classification of Engagment Metric 
+
+-- Which engagement metrics are most appropriate for evaluating changes in user engagement associated with repeated creator exposure?
+
+-- Analytical Rationale
+
+-- User engagement is multidimensional and encompasses initial interest, sustained viwing, explicit interactions and negative feedback.
+-- Engagement metrics are classified according to their analytical relevance, observed frequence, data availability and interpretability.
+-- This classification establishes a consistent analytical framework for subsequent comparisons acorss creator exposure frequencies and intervals.
+
+
+-- 4.6.1 Assessing engagement event availability across creator exposure groups.
+
+-- Are sufficient engagement events available across daily creator exposure groups to support meaningful comparisons of engagement metrics?
+
+SELECT
+	daily_creator_exposure_group,
+	COUNT(*) AS
+		total_interactions,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	COUNT(DISTINCT author_id) AS
+		distinct_creators,
+	SUM(is_click) AS
+		total_clicks,
+	SUM(long_view) AS
+		total_long_views,
+	SUM(is_like) AS
+		total_likes,
+	SUM(is_follow) AS
+		total_follows,
+	SUM(is_comment) AS
+		total_comments,
+	SUM(is_forward) AS
+		total_forwards,
+	SUM(is_hate) AS
+		total_negative_feedback,
+	SUM(is_profile_enter) AS
+		total_profile_entries,
+	SUM(watch_time_eligible) AS
+		eligible_watch_time_interactions,
+	SUM(is_excess_playback) AS
+		total_excess_playback
+FROM
+	interactions_with_engagement_features
+GROUP BY 
+	daily_creator_exposure_group
+ORDER BY
+	MIN(daily_creator_exposure_number);
+
+-- Findings
+
+-- Interaction volumes and distinct user and creator coverage generally decreased across higher daily creator exposure groups.
+-- Clicks and long views remained relatively frequent across all exposure groups, including the highest exposure group.
+-- The 11+ exposure group contained 1,662 clicks, 1,067 long views and 5,149 interactions eligible for watch-time ratio calculations. 
+-- Explicit engagement events became increasingly sparse at higher exposure frequencies.
+-- The 11+ exposure group contained only 5 follows, 7 comments and 1 forward, limiting the reliability of comparisons involving these metrics.
+-- Negative feedback remained observable acorss all exposure groups, although event counts were limited at higher exposure frequencies. 
+-- Watch-time eligibility varied across exposure groups, requiring consideration of metric-specific denominators during subsequent analysis.
+
+-- 4.6.2 Selection of engagement metrics
+
+-- Analytical Decision
+
+-- Primary engagement metrics were selected based on their relevance to the research question, interpretability and availability across exposure frequency groups.
+
+-- Primary engagement metrics
+-- 		Click rate
+--		Long-view rate
+--		Mean capped watch-time ratio
+-- 		Median capped watch-time ratio
+
+-- Secondary engagement metrics
+--		Negative feeback rate
+-- 		Like rate
+-- 		Profile entry rate
+
+-- Supplementary engagement metrics
+--		Follow rate
+--		Comment rate
+--		Forward rate
+--		Excess playback rate
+
+-- Uncapped watch-time ratios will be retained for sensitivity analysis.
+
+-- Engagement metrics with limited event counts will be interpreted cautiously, particularly at higher exposure frequencies. 
+
+
+-- 4.7 Assessing Engagement Metrics Across Recommendation Surfaces
+
+-- Analytical Rationale
+-- Differences in content presentation and interaction mechanisms across application surfaces may influence observed engagement behaviour.
+-- Understanding these differences is necessary to assess whether engagement metrics are comparable across recommendation surfaces and to identify
+--	 potential confounding factors in the relationship between creator exposure frequency and engagement.
+
+-- 4.7.1 Distribution of interactions across recommendation surfaces
+
+-- How are interaction records, users, creators, and watch-time eligible observations distributed across different application surfaces?
+
+SELECT 
+	tab,
+	COUNT(*) AS 
+		total_interactions,
+	ROUND(
+		COUNT(*) * 100 / 
+		SUM(COUNT(*)) OVER() , 2
+	)AS interaction_share_pct,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	COUNT(DISTINCT author_id) AS
+		distinct_creators,
+	COUNT(DISTINCT video_id) AS
+		distinct_videos,
+	SUM(watch_time_eligible) AS
+		eligible_interactions,
+	ROUND(
+	AVG(watch_time_eligible) * 100.0,2
+	)AS watch_time_eligibility_pct
+FROM
+	interactions_with_engagement_features
+GROUP BY 
+	tab
+ORDER BY 
+	total_interactions DESC;
+
+-- Findings
+
+-- Fifteen distinct non-NULL recommendation surface identifiers were observed across the dataset. 
+-- Interaction volumnes were heavily concentrated with small number of recommendation surfaces. 
+-- Tabs 1 and 0 collectively accounted for 87.17% of all interaction records.
+-- Tabs 1,0 and 4 collectively amounted for approximately 94.88% of all interaction records.
+-- Distinct user coverage varied considerably across recommendation surfaces. 
+-- Tab 2 contained 387,452 interactions from 170 users, whereas Tab 6 contained 89,441 interactions from 831 users.
+-- Watch-time eligibility differed across the three dominant recommendation surfaces, ranging from 87.17% on Tab 0 to 97.43% on Tab 4. 
+-- One interaction record contained a missing recommendation surface identifier, requiring further investigation into its origin. 
+
+-- 4.7.1.1 Investigating Missing Recommendation Surface Identifiers
+
+-- Did the missing recommendation surface identifier originate from the resolution of conflicting interaction records during data cleaning?
+
+-- Analytical Rationale
+-- During data cleaning, conflicting attribute values associated with the same interaction key were replaced with NULL to avoid arbitary selection of inconsistent information.
+-- Tracing the affected interaction back to the original dataset will help establish the origin of the missing recommendation surface identifier.
+
+SELECT 
+	e.user_id,
+	e.video_id,
+	e.time_ms,
+	e.tab AS 
+		cleaned_tab,
+	COUNT(i.time_ms) AS
+		original_records,
+	COUNT(DISTINCT i.tab) AS 
+		distinct_original_tabs,
+	ARRAY_AGG(DISTINCT i.tab ORDER BY i.tab) AS
+		original_tab_values
+FROM
+	interactions_with_engagement_features AS e
+LEFT JOIN
+	interactions AS i
+ON
+	e.user_id= i.user_id
+AND
+	e.video_id= i.video_id
+AND
+	e.time_ms = i.time_ms
+WHERE
+	e.tab IS NULL
+GROUP BY 
+	e.user_id,
+	e.video_id,
+	e.time_ms,
+	e.tab;
+	
