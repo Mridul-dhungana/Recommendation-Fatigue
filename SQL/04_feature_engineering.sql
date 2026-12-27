@@ -1722,8 +1722,7 @@ ORDER BY
 -- Standardized engagement rates will be compared with unadjusted rates using the same analytical population across the three dominant surfaces.
 
 -- Preservation of Exposure Features
--- Daily creator exposure numbers and exposure interv
-als will remain defined across all recommendation surfaces.
+-- Daily creator exposure numbers and exposure intervals will remain defined across all recommendation surfaces.
 -- Exposure sequences will be preserved during surface-specific analysis to maintain the cumulative daily exposure history of each user-creator combination.
 
 -- Analytical Limitation
@@ -2418,5 +2417,3 @@ FROM
 -- =========================================================================================================================================================
 -- END OF FEATURE ENGINEERING AND VALIDATION
 -- =========================================================================================================================================================
-
-
