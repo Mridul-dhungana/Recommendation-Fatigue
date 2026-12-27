@@ -63,7 +63,7 @@ The [boundary checks](SQL/03_data_cleaning.sql#L214-L306) found 32 local dates. 
 
 ## How the project measures repeated exposure
 
-[Feature engineering](SQL/04_feature_engineering.sql) links each video to its creator and adds [11 features](SQL/04_feature_engineering.sql#L2182-L2243). For each user and creator, numbering starts at 1 each Shanghai calendar day and continues across app tabs.
+[Feature engineering](SQL/04_feature_engineering.sql) links each video to its creator and adds [11 features](SQL/04_feature_engineering.sql#L2176-L2242). For each user and creator, numbering starts at 1 each Shanghai calendar day and continues across app tabs.
 
 **998 of 1,000 users** encountered a creator more than once on at least one day. Across [10,211,778 distinct combinations of user, creator and day](SQL/04_feature_engineering.sql#L201-L263), 718,894 (7.04%) included a repeat.
 
@@ -73,17 +73,21 @@ The [boundary checks](SQL/03_data_cleaning.sql#L214-L306) found 32 local dates. 
 | [Time since the previous appearance](SQL/04_feature_engineering.sql#L429-L478) | The first appearance has a `NULL` gap. Across 990,144 repeat occasions, the [median gap was 133.10 minutes](SQL/04_feature_engineering.sql#L520-L576), compared with a mean of 242.67 minutes. |
 | [Watch time relative to video length](SQL/04_feature_engineering.sql#L1126-L1164) | The view divides nonnegative play time by positive video duration. It retains the original ratio, a version capped at 100% and a flag for playback beyond the video length. |
 
-The [final checks](SQL/04_feature_engineering.sql#L1744-L1790) counted **11,201,922 distinct exposure occasions** across 1,373,536 creators. Several videos can share one occasion, so those occasions contribute more than one row to interaction-level engagement rates.
+The [30-day window](SQL/04_feature_engineering.sql#L1743-L1788) covers **1,373,536 creators** out of 1,407,475 in the full catalog. Its 11,202,839 video interactions represent **11,201,922 distinct exposure occasions**. The [917 extra video rows](SQL/04_feature_engineering.sql#L799-L837) share a user, creator and millisecond with another video. Each video still contributes its own engagement record.
 
-[Watch-time ratios](SQL/04_feature_engineering.sql#L1226-L1331) were available for 10,301,847 interactions (91.96%). Capping reduced the mean from 42.22% to 32.09% and left the median at 11.24%. The other 900,992 interactions still count toward exposure history. Each engagement rate uses the rows with a recorded value for that indicator.
+### Which interactions count toward each rate?
 
-The [consistency checks](SQL/04_feature_engineering.sql#L2027-L2133) found no discrepancies in the exposure or watch-time calculations.
+- **Watch time.** Watch-time ratios were available for 10,301,847 interactions (91.96%). [Playback exceeded video length 1,705,120 times](SQL/04_feature_engineering.sql#L1043-L1097). That’s 16.55% of eligible interactions and 15.22% of all interactions. [Capping](SQL/04_feature_engineering.sql#L1226-L1331) reduced the mean from 42.22% to 32.09% and left the median at 11.24%. The 900,992 ineligible rows still count toward exposure history.
+- **Engagement indicators.** Each rate uses the rows with a recorded value for that indicator. For example, the [forward rate](SQL/04_feature_engineering.sql#L918-L962) was 0.0787% (8,815 forwards across 11,202,838 known outcomes). One interaction had conflicting forward flags.
+- **App tabs.** One interaction had [conflicting tab IDs](SQL/04_feature_engineering.sql#L1509-L1558) of 0 and 1. It stays in the overall counts. Comparisons between tabs use the 11,202,838 interactions with a known tab.
+
+The [consistency checks](SQL/04_feature_engineering.sql#L2026-L2131) found no discrepancies in the exposure or watch-time calculations.
 
 ## Next analysis
 
 The [mix of tabs](SQL/04_feature_engineering.sql#L1641-L1695) changes with exposure number. Tab 0 accounts for 20.19% of first-exposure interactions and 34.55% of interactions at position 11 or later. Its [overall long-view rate](SQL/04_feature_engineering.sql#L1560-L1640) is 3.97%, compared with 31.70% on Tab 1 and 42.84% on Tab 4. A shift in where interactions occur could therefore change the overall rate even if rates within each tab stayed constant.
 
-The next analysis will compare engagement by exposure number and time gap, both overall and within Tabs 0, 1 and 4. It will keep exposure numbers fixed across tabs and test how results change when the tab mix stays constant. Only [250 users reached the 11+ group](SQL/04_feature_engineering.sql#L1384-L1421), so each comparison will report user coverage. These observational comparisons cannot establish that repeated recommendations caused fatigue.
+The next analysis will compare engagement by exposure number and time gap, both overall and within Tabs 0, 1 and 4. It will keep exposure numbers fixed across tabs and test how results change when the tab mix stays constant. Only [250 users reached the 11+ group](SQL/04_feature_engineering.sql#L1384-L1431), so each comparison will report user coverage. These observational comparisons cannot establish that repeated recommendations caused fatigue.
 
 ## Reproduce the dataset
 
@@ -131,7 +135,7 @@ sed -n '/^CREATE OR REPLACE VIEW /,/;[[:space:]]*$/p' SQL/04_feature_engineering
   psql -X -v ON_ERROR_STOP=1 -d recommendation_fatigue
 ```
 
-6. Run the [final validation queries](SQL/04_feature_engineering.sql#L1735-L2133). The first check should report 11,202,839 unique interaction keys and 11,201,922 distinct exposure occasions. The last two checks should report zero discrepancies.
+6. Run the [final validation queries](SQL/04_feature_engineering.sql#L1734-L2131). The first check should report 11,202,839 unique interaction keys and 11,201,922 distinct exposure occasions. The last two checks should report zero discrepancies.
 
 ```bash
 sed -n '/^-- 5[.] Final Analytical Dataset Validation/,$p' SQL/04_feature_engineering.sql |

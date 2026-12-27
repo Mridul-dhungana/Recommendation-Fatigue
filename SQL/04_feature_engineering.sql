@@ -77,9 +77,9 @@ SELECT
 FROM 
 	interactions_enriched;
 
--- The metadata join preserved all 11,202,839 unique interactions and 1000 users, covering 4,237,572 videos and 1,373,536 creators. 
--- All interactions have valid creator identifiers. 
--- Missing metadata was observed in video_duration and tag
+-- The 30-day window contains 11,202,839 interactions from 1,000 users across 4,237,572 videos.
+-- All rows matched a creator. This window covers 1,373,536 of the 1,407,475 creators in the full video catalog.
+-- Some matched videos have missing video_duration or tag values.
 
 -- 1.3 Investigating the relationship between interaction duration and video metadata duration
 
@@ -387,7 +387,7 @@ ORDER BY
 -- 718,894 combinations (7.04%) involved repeated creator exposure within the same day.
 -- 998 of 1,000 users experienced repeated creator exposure at least once during the observation period.
 -- Daily creator exposure frequency ranged from 1 to 92 distinct exposure occasions. 
--- All 11,202,839 interaction records were preserved representing 11,201922 distinct exposure occasions.
+-- The 11,202,839 interaction rows represent 11,201,922 distinct exposure occasions.
 -- User and creator coverage declined substantially at higher sequential exposure numbers. 
 
 -- Analytical decisions
@@ -833,8 +833,8 @@ FROM
 
 -- Findings
 
--- The integration of exposure itnerval features preserved all 11,202,839 unique interaction records, representing 11,201,922 distinct exposure occasions. 
--- User and creator coverage remained unchanged at 1000 ussers and 1,373,536 creators. 
+-- The join preserved 11,202,839 video interactions across 11,201,922 exposure occasions, 1,000 users and 1,373,536 creators.
+-- The 917 additional video rows share a user, creator and timestamp with another video. Each retains its own engagement record.
 -- All interactions were assigned to one of the seven defined exposure interval categories.
 -- All first exposures reatined NULL exposure gaps, while all repeated exposures contained strictly positive exposure gaps.
 -- No missing exposure interval classifications or chronological inconsistencies were identified.
@@ -956,10 +956,10 @@ FROM
 -- Findings
 
 -- Clicks and long views were the most frequently observed engagement outcomes, with baseline rates of 37.9971% and 26.3695%, respectively.
--- Profile entry and like rates were 1.7896% and 1.5629%, respectively. 
--- Comments, follows, fowards occurred less frequently, with baseline rates or 0.2662%, 0.0979%, and 0.787% respectively. 
--- Negative feedback was recorded in 0.0953% of valid interaction records. 
-
+-- Profile entry occurred in 201,496 of 11,202,830 recorded outcomes (1.7986%). The like rate was 1.5629%.
+-- The comment rate was 0.2662%, the follow rate was 0.0979% and the negative feedback rate was 0.0953%.
+-- The forward rate was 0.0787% (8,815 forwards across 11,202,838 non-NULL flags).
+-- Of 8,816 interaction keys with a positive raw flag in the window, one also had a zero. Conflict resolution set that flag to NULL.
 -- Analytical implications
 
 -- Click and long-view rates will be considered as candidate primary engagement metrics due to their relatively high observed frequencies.
@@ -1088,11 +1088,11 @@ ORDER BY
 
 -- Findings
 
--- All 10,301,847 eligible interactions were classififed into four mutually exclusive playback categories.
+-- The four playback categories cover all 10,301,847 eligible interactions.
 -- Partial playback represented the largest category, accounting for 64.02% of eligible interactions. 
 -- Zero playback accounted for 19.43% of eligible interactions.
--- Playback exceeded video duration in 1,705,120 interactions, representing 16.55% of eligible records. 
--- Only 198 interactions recorded playback time  exactly equal to video duration. 
+-- Playback exceeded duration in 1,705,120 interactions (16.55% of 10,301,847 eligible rows, 15.22% of all 11,202,839 rows).
+-- Exactly 198 interactions had playback equal to duration. The excess playback indicator uses a strict greater-than comparison.
 -- Playback exceeding video duration may reflect repeated viewing, automatic looping or underlying logging behaviour.  
 --		The available data cannot establish the precise cause.
 
@@ -1213,9 +1213,9 @@ FROM
 	
 -- Validating Findings
 
--- All 11,202839 interaction records were retained. 
--- 10,301,847 interactions were eligible for watch-time ratio calculations, while 900,992 were ineligible.
--- 1,705,120 eligible interactions exhibited playback exceeding the recorded viddeo duraation.
+-- The view retained all 11,202,839 interactions.
+-- 10,301,847 interactions were eligible for watch-time calculations and 900,992 were ineligible.
+-- Playback exceeded duration in 1,705,120 eligible interactions.
 -- No negative watch-time ratios identified. 
 -- No capped watch-time ratios exceeded 1 or their corresponding original ratios.
 -- Original watch-time rations at or below 1 remained unchanged following capping.
@@ -1355,9 +1355,9 @@ LIMIT 20;
 -- Findings
 
 -- The 20 highest watch-time ratios were associated with videos ranging from approximately 3.54 seconds to 8.79 seconds in duration. 
--- Recorded playback time ranged from approximately 2.86 to 14.79 minutes.
--- Watch-time rations ranged from 93.58 to 130.74 times the recorded video duration.
--- All 20 observations involved video shorter than 10 seconds. 
+-- Recorded playback time ranged from approximately 5.86 to 14.79 minutes.
+-- Watch-time ratios ranged from 93.58 to 130.74 times the recorded video duration.
+-- All 20 observations involved videos shorter than 10 seconds.
 -- These findings indicate that the most extreme watch-time ratios resulted from a combination of short video duration and prolonged playback.
 -- The underlying causes of prolonged playback cannot be established from the available data. 
 
@@ -1422,7 +1422,7 @@ ORDER BY
 
 -- Findings
 
--- Interaction volumes and distinct user and creator coverage generally decreased across higher daily creator exposure groups.
+-- The 11+ group included 250 users, 761 creators and 5,199 interactions.
 -- Clicks and long views remained relatively frequent across all exposure groups, including the highest exposure group.
 -- The 11+ exposure group contained 1,662 clicks, 1,067 long views and 5,149 interactions eligible for watch-time ratio calculations. 
 -- Explicit engagement events became increasingly sparse at higher exposure frequencies.
@@ -1497,14 +1497,14 @@ ORDER BY
 
 -- Findings
 
--- Fifteen distinct non-NULL recommendation surface identifiers were observed across the dataset. 
--- Interaction volumnes were heavily concentrated with small number of recommendation surfaces. 
--- Tabs 1 and 0 collectively accounted for 87.17% of all interaction records.
--- Tabs 1,0 and 4 collectively amounted for approximately 94.88% of all interaction records.
--- Distinct user coverage varied considerably across recommendation surfaces. 
+-- The 30-day window contains 15 distinct non-NULL tabs and one interaction with an unresolved tab.
+-- Tabs 1 and 0 contributed 7,438,928 and 2,326,108 interactions, respectively.
+-- Together, these tabs accounted for 9,765,036 of 11,202,839 interactions (87.1657%).
+-- Including Tab 4 brings the total to 10,629,689 interactions (94.88%).
+-- Watch-time eligibility uses a different denominator, the interactions within each tab.
+-- On Tab 0, 2,027,634 of 2,326,108 interactions qualified (87.1685%). On Tab 4, 842,395 of 864,653 qualified (97.43%).
+-- The combined share and Tab 0 eligibility both round to 87.17% at two decimal places.
 -- Tab 2 contained 387,452 interactions from 170 users, whereas Tab 6 contained 89,441 interactions from 831 users.
--- Watch-time eligibility differed across the three dominant recommendation surfaces, ranging from 87.17% on Tab 0 to 97.43% on Tab 4. 
--- One interaction record contained a missing recommendation surface identifier, requiring further investigation into its origin. 
 
 -- 4.7.1.1 Investigating Missing Recommendation Surface Identifiers
 
@@ -1546,10 +1546,10 @@ GROUP BY
 
 -- Findings
 
--- The interaction with a missing recommendation surface identifier was tracked back to two records in the original interaction dataset.
--- Both records shared the same user_id, video_id and time_ms but contained conflicting tab identifiers of 0 and 1. 
--- The Null value originated from the conflict resolution process implemented during data cleaning.
--- This confirms that the previously established conflict resolution logic functioned as intended for this interaction.
+-- The two raw records for the same user, video and timestamp reported different tabs (0 and 1).
+-- Conflict resolution retained one interaction with tab set to NULL.
+-- The full window contains 11,202,839 interactions. Filtering to known tabs leaves 11,202,838 for Sections 4.7.2 and 4.7.3.
+-- Section 4.7.1 includes the unresolved interaction in the denominator for the overall share of each tab.
 
 -- Analytical Decision
 
@@ -1622,9 +1622,9 @@ ORDER BY
 
 -- Findings
 
--- Substantial differences in baseline engagement rates were observed across recommendation surfaces. 
+-- Tab 1 recorded 2,358,228 long views among 7,438,928 non-NULL long_view flags (31.7012%, or 31.70% rounded).
 -- Among the three dominant recommendation surfaces, tab 4 exhibited the highest click rate (56.1253%), long-view rate (42.8423%) and average capped watch-time ratio (45.8795%).
--- Tab 0 exhibited considerly low engagement, with a click rate of 12.0151%, a long-view rate of 3.9650% and a median capped watch-time ratio of 0%.
+-- Tab 0 had a click rate of 12.0151%, a long-view rate of 3.9650% and a median capped watch-time ratio of 0%.
 -- Negative feedback rates also varied considerably across recommendation surfaces. 
 -- Tab 0 exhibited a negative feedback rate of 0.3377%, approximately 10.4 times the rate observed on Tab 1 (0.0324%).
 -- Tab 9 and 10 exhibited click rates of 99.5276% and 99.8947%, respectively.
@@ -1727,8 +1727,8 @@ ORDER BY
 
 -- Analytical Limitation
 
--- Accoutning for recommendation surface differences may reduce potential confounding associated with surface composition. 
--- Observed associations between repeated creator exposure and engagement cannot independently establish a casual relationship.
+-- Accounting for tab composition can help separate changes in the mix of tabs from changes in engagement within each tab.
+-- Observed associations between repeated creator exposure and engagement cannot independently establish a causal relationship.
 
 -- ========================================================================================================================================================================================
 -- 5. Final Analytical Dataset Validation
@@ -2137,7 +2137,7 @@ FROM
 -- 5.7.1 Final Analytical Dataset Overview
 
 -- Final analytical view
--- interactions with engagement features
+-- interactions_with_engagement_features
 
 -- The final analytical data set integrates cleaned interaction records, creator and video metadata, daily creator exposure frequencies, 
 --	exposure intervals, and engineered engagement features.
@@ -2151,7 +2151,7 @@ FROM
 -- Distinct videos          4,237,572
 -- Distinct creators        1,373,536
 -- Distinct exposures       11,201,922
--- Recommendation surfaces 15
+-- Recommendation surfaces  15 distinct tabs, plus 1 interaction with a NULL tab
 -- Exposure groups          7
 -- Exposure interval groups 7
 
@@ -2159,7 +2159,7 @@ FROM
 
 -- Eligible interactions    10,301,847 (91.96%)
 -- Ineligible interactions     900,992 (8.04%)
-
+-- Excess playback           1,705,120 (16.55% of eligible interactions)
 
 -- 5.7.2 Unit of Analysis
 
@@ -2173,7 +2173,7 @@ FROM
 
 
 
---5.7.3 Engineering Feature Definition
+-- 5.7.3 Engineered Feature Definitions
 
 -- The following features were constructed to facilitate the analysis of repeated creator exposure and associated engagement behavior.
 
@@ -2228,7 +2228,7 @@ FROM
 -- Values exceeding 1 are retained.
 -- NULL for ineligible interactions. 
 
--- watch_time-ratio_capped
+-- watch_time_ratio_capped
 -- watch-time ratio restricted to maximum of 1 to limit the influence of excess playback.
 -- Calculated as LEAST (watch_time_ratio, 1.0) for eligible interactions.
 -- NULL for ineligible interactions.
@@ -2257,7 +2257,7 @@ FROM
 
 -- Conflicting attribute values identified during data cleaning were retained as NULL to avoid arbitrary selection of inconsistent information.
 -- A total of 66 missing values were identified across the eight binary engagement indicators.
--- Missing engagement indicators where excluded from their respective metric denominators through POSTgreSQL equal aggregate functions.
+-- Each engagement rate uses only the non-NULL values of its own indicator.
 -- Missing engagement indicators were not replaced with zero, as doing so would incorrectly interpret unknown engagement outcomes as non-engagement.
 
 -- C. Structurally Undefined Exposure Intervals 
