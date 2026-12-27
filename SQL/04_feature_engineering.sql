@@ -139,7 +139,7 @@ FROM
 -- Determine the chronological exposure number of each creator for an individual user within a calendar day.
 
 -- Rationale
--- Multiple videos from the same creaotr may share identical timestamps, making their individual ordering uncertain. 
+-- Multiple videos from the same creator may share identical timestamps, making their individual ordering uncertain. 
 -- Treating these records as a single exposure occasion prevents artificial inflation of sequential exposure numbers.
 
 -- 2.1 Assigning daily creator exposure numbers
@@ -379,7 +379,7 @@ FROM
 GROUP BY 
 	daily_creator_exposure_group
 ORDER BY 
-	minimum_exposure_number
+	minimum_exposure_number;
 
 -- Section 2. Findings
 
@@ -420,7 +420,7 @@ SELECT
 		daily_creator_exposure_number,
 		daily_creator_exposure_group
 FROM
-	interactions_grouped
+	interactions_grouped;
 
 -- 3.2 Identifying previous creator exposure timestamps and validating it
 
@@ -561,7 +561,7 @@ SELECT
 		MAX(exposure_gap_minutes) / 60.0 AS 
 		maximum_gap_hours
 FROM
-	exposure_intervals
+	exposure_intervals;
 
 -- Findings
 
@@ -1474,7 +1474,7 @@ SELECT
 	COUNT(*) AS 
 		total_interactions,
 	ROUND(
-		COUNT(*) * 100 / 
+		COUNT(*) * 100.0 / 
 		SUM(COUNT(*)) OVER() , 2
 	)AS interaction_share_pct,
 	COUNT(DISTINCT user_id) AS
@@ -1559,10 +1559,10 @@ GROUP BY
 
 -- 4.7.2 Comparing Baseline Engagement Rates Across Recommendation Surfaces
 
--- How do basline engagement rates differ across recommendation surfaces?
+-- How do baseline engagement rates differ across recommendation surfaces?
 
 -- Analytical Rationale
--- Differences in engagement behaviour across recommendation surfaces may influence the observed relationship between repeated creaotr exposure and user engagement.
+-- Differences in engagement behaviour across recommendation surfaces may influence the observed relationship between repeated creator exposure and user engagement.
 -- Assessing surface-specific engagement rates will help determine whether recommendation surfaces should be accounted for in subsequent analyses.
 
 SELECT
@@ -1710,7 +1710,7 @@ ORDER BY
 
 -- 1.  Aggregate Analysis
 --	All interaction records will be retained to establish overall engagement patterns across creator exposure frequencies and intervals.
---	Metric-specific eligibility criteria will continue to be apploed.
+--	Metric-specific eligibility criteria will continue to be applied.
 
 -- 2. Stratified Analysis
 --	Engagement patterns will be examined separately within Tabs 1, 0 and 4.
@@ -1722,17 +1722,701 @@ ORDER BY
 -- Standardized engagement rates will be compared with unadjusted rates using the same analytical population across the three dominant surfaces.
 
 -- Preservation of Exposure Features
--- Daily creator exposure numbers and exposure intercals will remain defined across all recommendation surfaces.
+-- Daily creator exposure numbers and exposure interv
+als will remain defined across all recommendation surfaces.
 -- Exposure sequences will be preserved during surface-specific analysis to maintain the cumulative daily exposure history of each user-creator combination.
 
 -- Analytical Limitation
 
 -- Accoutning for recommendation surface differences may reduce potential confounding associated with surface composition. 
--- Observed associations between repeated creator exposure and engement cannot independently establish a casual relationship.
+-- Observed associations between repeated creator exposure and engagement cannot independently establish a casual relationship.
 
 -- ========================================================================================================================================================================================
 -- 5. Final Analytical Dataset Validation
 -- =========================================================================================================================================================================================
 
+-- Objective
 
-	
+-- Validate the integrity, completeness and consistency of the final feature-engineered analytical dataset before proceeding to exploratory analysis.
+-- Confirm that the feature engineering process has preserved the original analytical population, maintained the intended interaction grain and correctly integrated creator exposure and 
+--	engagement features.
+
+-- 5.1 Dataset Integrity and Interaction Grain
+
+-- Has the feature engineering process preserved interaction records, unique interaction keys, exposure occasions, entity coverage and the intended analytical observation period?
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT (DISTINCT(user_id,video_id, time_ms)) AS
+		distinct_interaction_records,
+	COUNT(DISTINCT (user_id, author_id, interaction_date, time_ms)) AS
+		distinct_exposure_occasions,
+	COUNT(DISTINCT user_id) AS
+		distinct_users,
+	COUNT(DISTINCT video_id) AS
+		distinct_videos,
+	COUNT(DISTINCT author_id) AS
+		distinct_creators,
+	COUNT(DISTINCT interaction_date) AS
+		distinct_interaction_dates,
+	MIN(interaction_date) AS
+		earliest_interaction_date,
+	MAX(interaction_date) AS
+		latest_interaction_date,
+	COUNT(*) FILTER(
+		WHERE user_id IS NULL
+		OR 	video_id IS NULL
+		OR	author_id IS NULL
+		OR time_ms IS NULL
+		OR interactions_timestamp IS NULL
+		OR interaction_date IS NULL
+	)AS missing_identifiers_or_timestamps,
+	COUNT(*) FILTER(
+		WHERE tab IS NULL
+	)AS missing_recommendation_surfaces
+FROM
+	interactions_with_engagement_features;
+
+-- Validating Findings
+
+-- The final analytical dataset contained 11,202,839 interaction records, consistent with the original analytical population established during data cleaning.
+-- All user-video-timestamp combinations remained unique, preserving the intended interaction grain.
+-- A total of 11,201,922 distinct creator exposure occasions were retained. 
+-- Entity coverage remained consistent, comprising 1,000 users, 4,237,572 videos and 1,373,536 creators. 
+-- The intended 30-day analytical observation period was preserved, spanning 8 April to 7 May 2022.
+-- No missing identifiers or timestamps were identified.
+-- One missing recommendation surface identifier was retained in accordance with the previously documented conflict resolution decision.
+-- All dataset integrity checks returned the expected results.
+
+-- 5.2 Validating Creator Exposure Frequency Features
+
+-- Have daily creator exposure numbers and exposure groups remained complete, valid and consistently assigned following the integration of all engineered features?
+
+SELECT
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number IS NULL
+	)AS missing_exposure_numbers,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_group IS NULL
+	)AS missing_exposure_groups,
+	MIN(daily_creator_exposure_number) AS
+		minimum_exposure_number,
+	MAX(daily_creator_exposure_number) AS
+		maximum_exposure_number,
+	COUNT(DISTINCT daily_creator_exposure_group) AS
+		distinct_exposure_groups,
+	COUNT(*) FILTER(
+	WHERE daily_creator_exposure_number <= 0
+	)AS zero_or_negative_exposure_numbers,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_group
+			IS DISTINCT FROM
+			CASE
+				WHEN daily_creator_exposure_number
+					BETWEEN 1 AND 5
+					THEN daily_creator_exposure_number :: TEXT
+
+				WHEN daily_creator_exposure_number
+					BETWEEN 6 and 10
+					THEN '6-10'
+
+				WHEN daily_creator_exposure_number >= 11
+					THEN '11+'
+		END
+	)AS incorrect_exposure_group_assignments
+ FROM
+	interactions_with_engagement_features;
+
+-- Validating Findings
+
+-- All 11,202,839 interaction records contained non-NULL daily creator exposure numbers and corresponding exposure groups.
+-- Daily creator exposure numbers ranged from 1 to 92, consistent with earlier findings.
+-- All seven predefined exposure frequency groups were represented in the final analytical dataset.
+-- No zero or negative exposure numbers were identified.
+-- No inconsistencies were identified  between daily creaotr exposure numbers and their corresponding exposure group assignments. 
+-- All exposure frequency validation checks returned the expected results.
+
+-- 5.3 Validating Exposure Interval Features
+
+-- Have exposure intervals and their corresponding classifications remained complete, valid and consistent following the integration of all engineered feauters.
+
+SELECT
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT (DISTINCT exposure_interval_group) AS
+		distinct_exposure_interval_group,
+	COUNT(*) FILTER(
+		WHERE exposure_interval_group IS NULL
+	)AS missing_exposure_interval_groups,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number = 1
+	)AS first_exposure_number,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number > 1
+	)AS repeated_exposure_number,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number = 1
+		AND previous_exposure_time_ms IS NOT NULL
+	)AS first_exposure_with_previous_timetamp,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number > 1
+		AND previous_exposure_time_ms IS NULL
+	) AS repeated_exposures_without_previous_timestamp,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number = 1
+		AND exposure_gap_ms IS NOT NULL
+	)AS first_exposures_with_populated_gaps,
+	COUNT(*) FILTER(
+		WHERE daily_creator_exposure_number > 1
+		AND exposure_gap_ms IS NULL
+	)AS repeated_exposures_with_missing_gaps,
+	COUNT(*) FILTER(
+		WHERE exposure_gap_ms <=0 
+	)AS zero_or_negative_exposure_gaps,
+	COUNT(*) FILTER(
+		WHERE exposure_interval_group IS DISTINCT FROM
+			CASE
+				WHEN daily_creator_exposure_number = 1
+					THEN 'first_exposure'
+
+				WHEN exposure_gap_minutes < 5
+					THEN 'Under_5_minutes'
+
+				WHEN exposure_gap_minutes < 30
+					THEN '5-30_minutes'
+
+				WHEN exposure_gap_minutes < 120
+					THEN '30mins_2_hours'
+
+				WHEN exposure_gap_minutes < 360
+					THEN '2-6hours'
+
+				WHEN exposure_gap_minutes < 720
+					THEN '6-12hours'
+
+				WHEN exposure_gap_minutes >=720
+					THEN '12+ hours'
+			END
+	)AS incorrect_interval_group_assignments
+
+FROM 
+	interactions_with_engagement_features;
+
+
+-- Validation Findings
+
+-- All 11,202,839 interaction records contained valid exposure interval classifications.
+-- All seven predefined exposure interval groups were represented in the final analytical dataset.
+-- Of the total interaction records, 10,212,196 corresponded to first exposure occasions and 990,643 corresponded to repeated exposure occasions. 
+-- All first exposure recorded contained NULL previous exposure timestamps and exposure gaps.
+-- All repeated exposure records contained non-NULL previous exposure timestamps and positive exposure gaps.
+-- No inconsistencies were identified between calculated exposure intervals and their corresponding interval group assignments.
+-- All exposure interval validation checks returned the expected results.
+
+-- 5.4 Validating Engagement Indicators
+
+-- Have engagement indicators retained ther expected binary values and previously documented value patterns following feature engineering?
+
+SELECT
+COUNT(*) AS
+	total_interaction_records,
+COUNT(*) - COUNT (is_click) AS
+	missing_click_indicators,
+COUNT(*) - COUNT(is_like) AS
+	missing_like_indicators,
+COUNT(*)- COUNT(is_follow) AS
+	missing_follow_indicators,
+COUNT(*) - COUNT(is_comment) AS
+	missing_comment_indicators,
+COUNT(*) - COUNT(is_forward) AS
+	missing_forward_indicators,
+COUNT(*) - COUNT(is_hate) AS
+	missing_hate_indicators,
+COUNT(*) - COUNT(long_view) AS
+	missing_long_view_indicators,
+COUNT(*) - COUNT(is_profile_enter) AS
+	missing_profile_entry_indicators,
+COUNT(*) FILTER(
+	WHERE is_click NOT IN (0,1)
+	OR  is_like NOT IN (0,1)
+	OR is_follow NOT IN (0,1)
+	OR is_comment NOT IN (0,1)
+	OR is_forward NOT IN (0,1)
+	OR is_hate NOT IN (0,1)
+	OR long_view NOT IN (0,1)
+	OR is_profile_enter NOT IN (0,1)
+)AS records_with_invalid_engagement_indicators
+
+FROM
+	interactions_with_engagement_features;
+
+-- Validating Findings
+
+-- All eight engagement indicators retained their expected binary values of 0 and 1 wherever populated.
+-- A total of 66 missing engagement indicator values were identified across the eight engagement features.
+-- Missing-value counts remained consistent with the findings established in section 4.1.
+-- No interaction records contained invalid engagement indicator values.
+-- The previously documented missing-value patterns were preserved throughout feature engineering.
+-- All engagement indicator validation checks returned the expected results. 
+
+
+-- 5.5 Validating Watch-Time features
+
+-- Have the engineered watch-time features retained their expected eligibility classifications, numerical boundaries and missing-value patterns within the final analytical dataset?
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible= 1
+	)AS eligible_interactions,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible=0
+	)AS ineligible_interactions,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback = 1
+	)AS excess_playback_interactions,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback=0
+	)AS non_excess_playback_interactions,
+	COUNT(*) FILTER(
+		WHERE is_excess_playback IS NULL
+	)AS missing_excess_playback_indicators,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio < 0
+	)AS negative_watch_time_ratios,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio_capped NOT BETWEEN 0 and 1
+	)AS capped_ratios_outside_valid_range,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio_capped > watch_time_ratio
+	)AS capped_ratios_exceeding_original,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible = 1 
+		AND (
+			watch_time_ratio IS NULL
+			OR watch_time_ratio_capped IS NULL
+			)
+	)AS eligible_records_with_missing_ratios,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible= 0
+		AND ( 
+			watch_time_ratio IS NOT NULL
+			OR watch_time_ratio_capped IS NOT NULL
+			)
+	)AS ineligible_records_with_populated_ratios
+
+FROM
+	interactions_with_engagement_features;
+
+-- Validation Findings
+
+-- Of the 11,202,839 interaction records, 10,301,847 were eligible for watch-time calculations and 900,992 were ineligible.
+-- A total of 1,705,120 interactions exhibited playback exceeding the recorded video duration.
+-- No negative watch-time ratios were identified.
+-- All populated capped watch-time ratios remained within the predefined range of 0 to 1.
+-- No capped watch-time ratios exceeded their corresponding original watch-time ratios.
+-- All eligible interactions contained populated original and capped watch-time ratios.
+-- All ineligible interactions retained NULL values for both watch-time ratios.
+-- All watch-time feature validation checks returned the expected results.
+
+
+-- 5.6 Cross-Feature Consistency Validation
+
+-- Are the engineered features mathematically and logically consistent with their underlying source attributes and related derived features?
+
+-- Analytical Rationale
+
+-- Individual feature validation establishes completeness and numerical validity.
+-- Cross-feature validation independently verifies whether the relationships between source attributes and engineered features have been preserved.
+
+-- 5.6.1 Exposure Feature Consistency Validation
+
+-- Are exposure classifications, chronological relationships and calculated exposure intervals consistent with underlying timestamps?
+
+-- Analytical Rationale
+-- Cross-feature validation ensures that exposure intervals have been caculated accurately and that their representations across different time units remain mathematically consistent.
+
+SELECT 
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(*) FILTER(
+		WHERE (daily_creator_exposure_number= 1)
+		IS DISTINCT FROM
+			(exposure_interval_group='first_exposure')
+	)AS incorrect_first_exposure_classifications,
+	COUNT(*) FILTER(
+		WHERE previous_exposure_time_ms >= time_ms
+	)AS chronological_inconsistency,
+	COUNT(*) FILTER(
+		WHERE exposure_gap_ms IS DISTINCT FROM
+		(time_ms - previous_exposure_time_ms)
+	) AS incorrect_exposure_gap_ms,
+	COUNT(*) FILTER(
+		WHERE exposure_gap_seconds IS DISTINCT FROM
+		(exposure_gap_ms/1000.0)
+	)AS incorrect_exposure_gap_seconds,
+	COUNT(*) FILTER(
+		WHERE exposure_gap_minutes IS DISTINCT FROM
+			(exposure_gap_ms/ 60000.0)
+	)AS incorrect_exposure_gap_minutes
+FROM
+	interactions_with_engagement_features;
+
+-- Validation Findings
+
+-- First exposure classifications were consistent with their corresponding daily creator exposure numbers.
+-- No chronological inconsistencies were identified between previous and current exposure timestamps.
+-- All calculated exposure faps in milliseconds were consistent with the difference between their corresponding exposure timestamps.
+-- All converstions from milliseconds to seconds and minutes were mathematically consistent.
+-- All exposure feature consistency checks returned the expected results. 
+
+-- 5.6.2 Watch-Time Feature Consistency Validation
+
+-- Are watch-time eligibility classifications, original watch-time rations, capped watch-time ratios and excess playback indicators consistent with their underlying playback attributes?
+
+SELECT
+	COUNT(*) AS
+		total_interaction_records,
+	COUNT(*) FILTER(
+		WHERE watch_time_eligible IS DISTINCT FROM
+			CASE
+				WHEN play_time_ms >=0
+					AND duration_ms > 0
+					THEN 1
+				ELSE 0
+			END
+	)AS incorrect_eligibility_assignments,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio IS DISTINCT FROM
+			CASE
+				WHEN play_time_ms >=0 
+				AND duration_ms > 0
+				THEN(play_time_ms * 1.0 / duration_ms)
+			END
+	) AS incorrect_watch_time_ratios,
+	COUNT(*) FILTER(
+		WHERE watch_time_ratio_capped IS DISTINCT FROM
+			CASE
+				WHEN play_time_ms >= 0
+				AND duration_ms > 0
+				THEN LEAST(play_time_ms,duration_ms)* 1.0/duration_ms
+			END
+	)AS incorrect_capped_watch_time_ratios,
+	COUNT(*) FILTER (
+		WHERE is_excess_playback IS DISTINCT FROM
+			CASE 
+				WHEN play_time_ms IS NULL
+					OR duration_ms IS NULL
+					OR play_time_ms < 0
+					OR duration_ms <= 0
+					THEN NULL
+				WHEN play_time_ms > duration_ms
+					THEN 1
+				ELSE 0
+			END
+	)AS incorrect_excess_playback_indicators
+FROM
+	interactions_with_engagement_features;
+
+-- Validation Findings
+
+-- Watch-time eligibility classification were consistent with the underlying playback times and recorded video durations.
+-- All original watch-time ratios were mathematically consistent with their corresponding source attributes.
+-- All capped what-time ratios were correctly calculated and restricted to the intended range.
+-- Excess playback indicators accurately reflected whether recorded playback exceeded video duration for eligible interactions.
+-- No inconsistencies were identified across the four engineered watch-time features.
+-- All watch-time feature consistency checks returned the expected results.
+
+-- ========================================================================================================================================================================
+-- 5.7 Final Analytical Dataset Summary
+-- ========================================================================================================================================================================
+
+-- 5.7.1 Final Analytical Dataset Overview
+
+-- Final analytical view
+-- interactions with engagement features
+
+-- The final analytical data set integrates cleaned interaction records, creator and video metadata, daily creator exposure frequencies, 
+--	exposure intervals, and engineered engagement features.
+
+-- Dataset Coverage
+
+-- Observation period       8 April to 7 May 2022
+-- Observation days         30
+-- Total interactions       11,202,839
+-- Distinct users           1,000
+-- Distinct videos          4,237,572
+-- Distinct creators        1,373,536
+-- Distinct exposures       11,201,922
+-- Recommendation surfaces 15
+-- Exposure groups          7
+-- Exposure interval groups 7
+
+-- Watch-Time Coverage
+
+-- Eligible interactions    10,301,847 (91.96%)
+-- Ineligible interactions     900,992 (8.04%)
+
+
+-- 5.7.2 Unit of Analysis
+
+-- The final analytical dataset maintains one record per unique user-video-timestamp combination.
+-- Interaction-level grain (user_id,video_id,time_ms)
+-- Creator exposure occasions are defined using distinct combinations of user, creator, calendar date, and interaction timestamp.
+-- Exposure-level grain (user_id,author_id, interaction_date, time_ms)
+-- Multiple videos from the same creator sharing an identical user and timestamp are treated as a single creator exposure occasion.
+-- Individual video interaction records are retained to preserve the respective engagement attributes.
+-- Daily creator exposer sequences reset at the beginning of each calendar day.
+
+
+
+--5.7.3 Engineering Feature Definition
+
+-- The following features were constructed to facilitate the analysis of repeated creator exposure and associated engagement behavior.
+
+-- A. Creator Exposure Frequency Features
+
+-- daily_creator_exposure_number
+-- Sequential position of each distinct creator exposure occasion within a user-creator-day combination, ordered chronologically.
+-- Identical timestamps share the same exposure number.
+
+-- daily_creator_exposure_group
+-- Categorical representation of daily creator exposure numbers to facilitate comparisons across exposure frequencies.
+-- Categories include 1,2,3,4,5,6-10 and 11+
+
+-- B. Creator Exposure Interval Feautres
+
+-- previous_exposure_time_ms
+-- Timestamp of the immediately preceding distinct exposure to the same creator by the same user within the same calendar day.
+-- NULL for first daily exposure occasions.
+
+-- exposure_gap_ms
+-- Elapsed time between consecutive distinct creator exposure occasions, expressed in milliseconds.
+
+-- exposure_gap_seconds
+-- Exposure gap converted from milliseconds to seconds by dividing exposure_gap_ms by 1,000.
+
+-- exposure_gap_minutes
+-- Exposure gap converted from milliseconds to minutes by dividing exposure_gap_ms by 60,000.
+
+-- exposure_interval_group
+-- Categorical representation of the elapsed time between consecutive creator exposure occasions.
+
+-- Interval classifications
+-- first_exposure    No preceding daily exposure
+-- Under_5_minutes   Below 5 minutes
+-- 5-30_minutes      5 to below 30 minutes
+-- 30mins_2_hours    30 minutes to below 2 hours
+-- 2-6hours          2 to below 6 hours
+-- 6-12hours         6 to below 12 hours
+-- 12+ hours         12 hours or more
+
+
+-- C. Watch-Time Engagement Features
+
+-- watch_time_eligible
+-- Binary indicator identifying interactions eligible for duration-normalized watch-time calculations.
+-- 1= Non-negative playback time and positive duration
+-- 0= Missing or invalid playback attributes
+
+-- watch_time_ratio
+-- Ratio of recorded playback time to video duration.
+-- Calulated as play_time_ms / duration_ms.
+-- Values exceeding 1 are retained.
+-- NULL for ineligible interactions. 
+
+-- watch_time-ratio_capped
+-- watch-time ratio restricted to maximum of 1 to limit the influence of excess playback.
+-- Calculated as LEAST (watch_time_ratio, 1.0) for eligible interactions.
+-- NULL for ineligible interactions.
+
+-- is_excess_playback
+-- Binary indicator identifying interactions were recorded playback exceeds the video duration.
+-- 1= Playback exceeds video duration
+-- 0= Playback is equal to or below video duration
+-- NULL= Ineligible interaction
+
+
+
+-- 5.7.4 Missing-Value Treatment
+
+-- Missing values were handled according to their origin, analytical relevance and the requirements of individual engagement metrics.
+-- Interaction records were preserved wherever possible to maintain the integrity of creator exposure histories.
+
+-- A. Missing Video Metadata
+
+-- Missing video metadata was retained within the analytical dataset.
+-- A total of 900,566 interaction records contained missing video_duration metadata data, while 277,938 contained missing tag information.
+-- Interaction-level duration_ms was used for watch-time calculations.
+-- Records with missing metadata remained available for analyses that did not require those attributes.
+
+-- B. Missing Engagement Attributes
+
+-- Conflicting attribute values identified during data cleaning were retained as NULL to avoid arbitrary selection of inconsistent information.
+-- A total of 66 missing values were identified across the eight binary engagement indicators.
+-- Missing engagement indicators where excluded from their respective metric denominators through POSTgreSQL equal aggregate functions.
+-- Missing engagement indicators were not replaced with zero, as doing so would incorrectly interpret unknown engagement outcomes as non-engagement.
+
+-- C. Structurally Undefined Exposure Intervals 
+
+-- First daily creator exposure occasions have no preceding exposure within the same calendar day.
+-- Previous exposure timestamps and exposure gaps were therefore retained as NULL for these records.
+-- Such records were explicitly classified under the first_exposure interval group.
+-- Undefined exposure intervals were excluded from numerical exposure interval calculations while remaining available for engagement comparisons.
+
+-- D. Watch-Time Ineligibility
+
+-- Watch-time ratio calculation required non-negative playback time and a positive video duration.
+-- A total of 900,992 interactions were classified as ineligible for watch-time ratio calculations.
+-- Original watch-time ratios, capped watch0time ratios and excess playback indicators were retained as NULL for ineligible interactions.
+-- Zero playback time was retained as a valid observation whenever video duration was positive.
+-- Ineligible interactions remained available for exposure analysis and other engagement metrics.
+
+-- E. Missing Recommendation Surface
+
+-- One interaction contained a NULL recommendation surface identifier following conflict resolution.
+-- The affected interaction was retained in the analytical dataset to preserve exposure history.
+-- It was excluded from surface-specific comparisons because its original recommendation surface could not be reliably determined.
+
+-- Overall Missing-Value Policy
+
+-- No blanket imputation or complete case deletion was applied during feature engineering.
+-- Metric-specific eligibility criteria and non-null observations were used to maximize available analytical information while preserving the original interaction and exposure histories.
+-- Differences in metric-specific denominators will be considered while interpreting subsequent analytical findings.
+
+
+
+-- 5.7.5 Analytical Decisions and Limitations
+
+-- A. Analytical Decisions
+
+-- 1. Definition of Creator Exposure
+
+-- Creator exposure occasions were defined using distinct user-creator-date-timestamp combinations.
+-- Multiple videos from the same creator sharing an identical user and timestamp were assigned the same exposure number to avoid artificially inflating creator exposure frequency.
+
+-- 2. Daily Exposure Boundaries
+
+-- Creator exposure sequences were constructed independently within each calendar day using standardized Asia/Shanghai timestamps.
+-- Exposure numbers reset at the beginning of each calendar day to align with the research objective of investigating within-day repeated creator exposure.
+
+-- 3. Exposure Frequency Grouping
+
+-- Individual exposure numbers were retained for the first five creator exposure occasions.
+-- Higher exposure frequencies were consolidated into 6-10 and 11+ groups to mitigate declining observation volumes and improve interpretability.
+
+-- 4. Exposure Interval Classification
+
+-- Exposure intervals were categorized into predefined time ranges to facilitate comparisons between closely spaced and widely separated exposures.
+-- Short exposure intervals were retained because insufficient evidence existed to classify them as erroneous observations.
+
+-- 5. Watch-Time Normalization
+
+-- Playback time was normalized by video duration to facilitate comparisons across videos of different lengths.
+-- The capped watch-time ratio was selected as the primary duration-normalized engagement metric to limit the influence of excess playback.
+-- Original watch-time ratios were retained for sensitivity analysis.
+
+-- 6. Measures of Central Tendency
+
+-- Both mean and median capped watch-time ratios will be reported due to the observed right-skewed distribution of watch-time ratios.
+-- The median provides a measure of typical viewing behaviour that is less sensitive to extreme values.
+
+-- 7. Engagement Metric Selection
+
+-- Engagement metrics were classified according to their analytical relevance, availability and observed event frequencies.
+-- Metrics with limited event counts will be interpreted cautiously, particularly within higher exposure frequency groups.
+
+-- 8. Recommendation Surface Treatment
+
+-- Recommendation surface was identified as a potential confounding variable.
+-- Aggregate, surface-specific and sensitivity analyses will be conducted to assess the robustness of observed engagement patterns.
+-- Existing creator exposure sequences will be  preserved during surface-specific comparisons.
+
+
+
+-- B. Analytical Limitations
+
+
+-- 1. Observational Nature of the Dataset
+
+-- The dataset contains observational interaction records generated within an existing recommendation environment.
+-- Associations between repeated creator exposure and engagement cannot independently establish a causal relationship.
+
+-- 2. Exposure Measurement
+
+-- Recorded interactions are used as a proxy for creator exposure.
+-- The available records cannot establish whether users consciously noticed or recognized every creator presented to them.
+
+-- 3. Daily Observation Boundaries
+
+-- Daily exposure sequences do not account for creator exposures occurring on previous days.
+-- Potential cumulative or cross-day recommendation fatigue is outside the scope of this analysis.
+
+-- 4. Interpretation of Playback Behaviour
+
+-- Playback exceeding video duration may reflect repeated viewing, automatic looping or other unobserved playback mechanisms.
+-- Excess playback cannot independently establish intentional rewatching.
+-- Similarly, zero playback cannot independently establish intentional content avoidance.
+
+-- 5. Unequal Observation Coverage
+
+-- Higher exposure frequency groups contain substantially fewer interaction records, distinct users and distinct creators.
+-- Comparisons across exposure groups may therefore reflect differences in population composition alongside changes in engagement behaviour.
+
+-- 6. Recommendation Surface Differences
+
+-- Engagement behaviour and recommendation surface composition vary across exposure frequency groups.
+-- Surface-specific analyses may reduce the influence of these differences, although other unobserved confounding factors may remain.
+
+-- 7. Interaction-Level Weighting
+
+-- A single creator exposure occasion may correspond to multiple video interaction records.
+-- Interaction-level engagement calculations may therefore assign greater weight to exposure occasions containing multiple videos.
+
+-- 8. Recommendation Fatigue Measurement
+
+-- Recommendation fatigue is not directly observed within the dataset.
+-- Changes in engagement indicators will be examined as potential behavioural signals of fatigue.
+-- Alternative explanations may include changes in content relevance, user preferences, creator familiarity and recommendation mechanisms.
+
+-- 9. Generalizability
+
+-- The analytical dataset represents 1,000 users observed over a 30-day period.
+-- Findings may not generalize to the entire platform population, other observation periods or different recommendation environments.
+
+
+
+-- 5.7.6 Final Validation Conclusion
+
+-- The feature engineering process was completed successfully, integrating creator metadata,  exposure frequency, exposure intervals and
+-- 		engagement features into a unified analytical view.
+-- All 11,202,839 interaction records were preserved throughout feature engineering, maintaining the intended interaction-level grain and analytical
+-- 	observation period.
+-- A total of 11,201,922 distinct creator exposure occasions were identified across 1,000 users and 1,373,536 creators.
+
+-- Validation Summary
+
+-- Dataset integrity and interaction uniqueness were successfully validated.
+-- Creator exposure numbers and frequency group assignments were complete and consistent.
+-- Exposure interval calculations, chronological relationships and interval classifications returned no inconsistencies.
+-- Engagement indicators retained their expected binary values and previously documented  missing-value patterns.
+-- Watch-time eligibility classifications, original watch-time ratios, capped watch-time ratios and excess playback indicators were consistent with
+-- 		their underlying source attributes.
+-- All cross-feature consistency checks returned zero discrepancies.
+
+-- Analytical Readiness
+
+-- The final analytical view,	interactions_with_engagement_features, is considered ready for exploratory data analysis
+-- 		and subsequent recommendation fatigue analysis, subject to the documented analytical limitations.
+-- Subsequent analysis will investigate how user engagement varies across repeated creator exposure frequencies and exposure intervals,
+-- 		while accounting for recommendation surface differences and potential confounding factors.
+
+-- =========================================================================================================================================================
+-- END OF FEATURE ENGINEERING AND VALIDATION
+-- =========================================================================================================================================================
+
+
