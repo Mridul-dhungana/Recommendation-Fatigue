@@ -107,7 +107,7 @@ ORDER BY
 
 -- Analytical Rationale
 
--- First daily creator exposures provide a baseline against which subsequent exposures can be compared.
+-- First daily creator exposures provide a previous against which subsequent exposures can be compared.
 -- Both absolute percentage-point changes and relative percentage changes will be calculated to quantify the magnitude of observed engagement differences.
 
 WITH engagement_baseline AS(
@@ -209,6 +209,519 @@ ORDER BY
 --		stabilize or reverse at higher exposure frequencies.
 -- The LAG() window function will be used to retrieve engagement metrics from the preceding exposure group.
 
+WITH previous_engagement AS(
+	SELECT
+		*,
+		LAG(daily_creator_exposure_group)
+			OVER exposure_window AS previous_exposure_group,
+		LAG(click_rate_pct)
+			OVER exposure_window AS previous_click_rate_pct,
+		LAG(long_view_rate_pct)
+			OVER exposure_window AS previous_long_view_rate_pct,
+		LAG(avg_capped_watch_time_pct)
+			OVER exposure_window AS previous_avg_capped_watch_time_pct,
+		LAG(median_capped_watch_time_pct)
+			OVER exposure_window AS previous_median_capped_watch_time_pct
+	FROM
+		engagement_by_daily_creator_exposure
+	WINDOW exposure_window AS(
+		ORDER BY exposure_order
+	)
+)
+
+SELECT 
+	daily_creator_exposure_group,
+	previous_exposure_group,
+	total_interactions,
+	ROUND(
+			click_rate_pct, 4
+	)AS click_rate_pct,
+	ROUND(
+		click_rate_pct - previous_click_rate_pct , 4
+	)AS click_rate_change_pp,
+	ROUND(
+		(click_rate_pct - previous_click_rate_pct) * 100.0 / 
+			NULLIF(previous_click_rate_pct,0), 4
+	)AS click_rate_change_pct,
+	ROUND(
+		long_view_rate_pct, 4
+	)AS long_view_rate_pct,
+	ROUND(
+		long_view_rate_pct - previous_long_view_rate_pct , 4
+	)AS long_view_rate_pp,
+	ROUND(
+		(long_view_rate_pct- previous_long_view_rate_pct) * 100.0/
+		NULLIF(previous_long_view_rate_pct, 0), 4
+	)AS long_view_change_pct,
+	ROUND(
+		avg_capped_watch_time_pct, 4
+	)AS avg_capped_watch_time_pct,
+	ROUND(
+		(avg_capped_watch_time_pct - previous_avg_capped_watch_time_pct) , 4
+	)AS avg_watch_time_change_pp,
+	ROUND(
+		(avg_capped_watch_time_pct - previous_avg_capped_watch_time_pct) * 100.0 /
+		NULLIF(previous_avg_capped_watch_time_pct, 0) , 4
+	)AS avg_watch_time_change_pct,
+	ROUND(
+		median_capped_watch_time_pct , 4
+	)AS median_capped_watch_time_pct,
+	ROUND(
+		(median_capped_watch_time_pct - previous_median_capped_watch_time_pct) , 4
+	)AS median_capped_watch_time_change_pp,
+	ROUND(
+		(median_capped_watch_time_pct - previous_median_capped_watch_time_pct) * 100.0 / 
+			NULLIF(previous_median_capped_watch_time_pct,0), 4
+	)AS median_watch_time_change_pct
+FROM 
+	previous_engagement;
+
+-- Findings:
+-- The transition from the first to the second daily creator exposure recorded the largest relative decline across all four engagement metrics.
+-- Click rate declined by 10.17%, long-view rate by 13.01%, average capped watch-time percentage by 12.55% and median capped watch-time percentage by 34.53%.
+-- Both average and median capped watch-time percentages declined consistently across all consecutive exposure groups.
+-- The 11+ exposure group exhibited a relative increase of 5.62% in click rate and 2.14% in long-view rate compared with the 6-10 exposure group.
+-- However, average and median capped watch-time percentages continued to decline by 11.52% and 33.84%, respectively. 
+
+-- Interpretation: 
+-- These patterns are consistent with potential creator exposure fatigue. However, differences in recommendation surface composition, user populations and interaction
+--		volumes may contribute to the observed relationships.
+-- Comparisons involving grouped exposures (6-10 and 11+) represent changes between exposure categories rather than individual consecutive exposure occasions.
 
 
+-- 1.4 Secondary Engagement Metrics Across Daily Creator Exposure Groups
 
+-- How do positive engagement behaviours, negative feedback and excess playback vary across daily creator exposure groups?
+-- Engagement rates are calculated using the respective non-NULL observations for each indicator.
+-- Excess playback rates are calculated using eligible watch-time interactions only 
+
+CREATE OR REPLACE VIEW secondary_engagement_by_daily_creator_exposure AS
+SELECT
+    daily_creator_exposure_group,
+    MIN(daily_creator_exposure_number) AS exposure_order,
+    COUNT(*) AS total_interactions,
+    COUNT(DISTINCT user_id) AS distinct_users,
+    COUNT(DISTINCT author_id) AS distinct_creators,
+    SUM(watch_time_eligible) AS eligible_interactions,
+    AVG(is_like) * 100.0 AS like_rate_pct,
+    AVG(is_follow) * 100.0 AS follow_rate_pct,
+    AVG(is_comment) * 100.0 AS comment_rate_pct,
+    AVG(is_forward) * 100.0 AS forward_rate_pct,
+    AVG(is_profile_enter) * 100.0 AS profile_entry_rate_pct,
+    AVG(is_hate) * 100.0 AS negative_feedback_rate_pct,
+    AVG(is_excess_playback) * 100.0 AS excess_playback_rate_pct
+FROM
+    interactions_with_engagement_features
+GROUP BY
+    daily_creator_exposure_group;
+
+SELECT
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_users,
+    distinct_creators,
+    eligible_interactions,
+    ROUND(like_rate_pct, 4) AS like_rate_pct,
+    ROUND(follow_rate_pct, 4) AS follow_rate_pct,
+    ROUND(comment_rate_pct, 4) AS comment_rate_pct,
+    ROUND(forward_rate_pct, 4) AS forward_rate_pct,
+    ROUND(profile_entry_rate_pct, 4) AS profile_entry_rate_pct,
+    ROUND(negative_feedback_rate_pct, 4) AS negative_feedback_rate_pct,
+    ROUND(excess_playback_rate_pct, 4) AS excess_playback_rate_pct
+FROM
+    secondary_engagement_by_daily_creator_exposure
+ORDER BY
+    exposure_order;
+
+-- Findings:
+
+-- Negative feedback increased from 0.0833% at the first exposure to 0.6489% within the 6-10 exposure group, before declining slightly to 0.6155% at 11+ exposures.
+-- Profile entry and excess playback rates declined consistently across successive exposure groups.
+-- Comment and forward rates exhibited an overall downward trend, with some intermediate fluctuations.
+-- Like rates declined through the 6-10 exposure group before increasing to 2.0004% at 11+ exposures, exceeding the first-exposure baseline.
+-- Follow rates exhibited no consistent directional trend.
+
+-- Interpretation:
+-- Increasing negative feedback alongside declining profile entry, excess playback and watch-time metrics is consistent with potential creator exposure fatigue.
+-- However, differences in recommendation surface composition, creator affinity, user populations and sample sizes may influence these observed patterns.
+-- Further segmented analysis is required before attributing these changes to repeated creator exposure.
+
+
+-- 1.5 Secondary Engagement Changes Relative to First Exposure
+
+-- How do positive engagement, negative feedback and excess playback rates change relative to the first daily exposure to the same creator?
+-- FIRST_VALUE() establishes the first_exposure baseline for each secondary engagement metric.
+-- Changes are measured in both percentage points and relative percentages to account for differences in baseline engagement rates.
+
+WITH secondary_engagement_baseline AS(
+	SELECT 
+		*,
+		FIRST_VALUE(like_rate_pct) OVER exposure_window AS
+			baseline_like_rate_pct,
+		FIRST_VALUE(follow_rate_pct) OVER exposure_window AS
+			baseline_follow_rate_pct,
+		FIRST_VALUE(comment_rate_pct) OVER exposure_window AS
+			baseline_comment_rate_pct,
+		FIRST_VALUE(forward_rate_pct) OVER exposure_window
+            AS baseline_forward_rate_pct,
+
+        FIRST_VALUE(profile_entry_rate_pct) OVER exposure_window
+            AS baseline_profile_entry_rate_pct,
+
+        FIRST_VALUE(negative_feedback_rate_pct) OVER exposure_window
+            AS baseline_negative_feedback_rate_pct,
+
+        FIRST_VALUE(excess_playback_rate_pct) OVER exposure_window
+            AS baseline_excess_playback_rate_pct
+
+    FROM
+        secondary_engagement_by_daily_creator_exposure
+
+    WINDOW exposure_window AS (
+        ORDER BY exposure_order
+    )
+)
+		
+SELECT
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+
+    -- Like rate
+    ROUND(like_rate_pct, 4)
+        AS like_rate_pct,
+    ROUND(
+        like_rate_pct - baseline_like_rate_pct, 4
+    ) AS like_rate_change_pp,
+    ROUND(
+        (like_rate_pct - baseline_like_rate_pct) * 100.0 /
+        NULLIF(baseline_like_rate_pct, 0), 4
+    ) AS like_rate_change_pct,
+
+    -- Follow rate
+    ROUND(follow_rate_pct, 4)
+        AS follow_rate_pct,
+    ROUND(
+        follow_rate_pct - baseline_follow_rate_pct, 4
+    ) AS follow_rate_change_pp,
+    ROUND(
+        (follow_rate_pct - baseline_follow_rate_pct) * 100.0 /
+        NULLIF(baseline_follow_rate_pct, 0), 4
+    ) AS follow_rate_change_pct,
+
+    -- Comment rate
+    ROUND(comment_rate_pct, 4)
+        AS comment_rate_pct,
+    ROUND(
+        comment_rate_pct - baseline_comment_rate_pct, 4
+    ) AS comment_rate_change_pp,
+    ROUND(
+        (comment_rate_pct - baseline_comment_rate_pct) * 100.0 /
+        NULLIF(baseline_comment_rate_pct, 0), 4
+    ) AS comment_rate_change_pct,
+
+    -- Forward rate
+    ROUND(forward_rate_pct, 4)
+        AS forward_rate_pct,
+    ROUND(
+        forward_rate_pct - baseline_forward_rate_pct, 4
+    ) AS forward_rate_change_pp,
+    ROUND(
+        (forward_rate_pct - baseline_forward_rate_pct) * 100.0 /
+        NULLIF(baseline_forward_rate_pct, 0), 4
+    ) AS forward_rate_change_pct,
+
+    -- Profile entry rate
+    ROUND(profile_entry_rate_pct, 4)
+        AS profile_entry_rate_pct,
+    ROUND(
+        profile_entry_rate_pct - baseline_profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_change_pp,
+    ROUND(
+        (profile_entry_rate_pct - baseline_profile_entry_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_profile_entry_rate_pct, 0), 4
+    ) AS profile_entry_rate_change_pct,
+
+    -- Negative feedback rate
+    ROUND(negative_feedback_rate_pct, 4)
+        AS negative_feedback_rate_pct,
+    ROUND(
+        negative_feedback_rate_pct - baseline_negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_change_pp,
+    ROUND(
+        (negative_feedback_rate_pct - baseline_negative_feedback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_negative_feedback_rate_pct, 0), 4
+    ) AS negative_feedback_rate_change_pct,
+
+    -- Excess playback rate
+    ROUND(excess_playback_rate_pct, 4)
+        AS excess_playback_rate_pct,
+    ROUND(
+        excess_playback_rate_pct - baseline_excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_change_pp,
+    ROUND(
+        (excess_playback_rate_pct - baseline_excess_playback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_excess_playback_rate_pct, 0), 4
+    ) AS excess_playback_rate_change_pct
+
+FROM
+    secondary_engagement_baseline
+ORDER BY
+    exposure_order;
+
+-- -- Findings:
+-- Negative feedback more than doubled by the second daily creator exposure, increasing by 100.55% relative to the first-exposure baseline.
+-- The largest relative increase in negative feedback wasobserved within the 6-10 exposure group, reaching 679.21% above baseline, equivalent to 0.5656 percentage points.
+-- Profile entry and excess playback rates declined consistently across successive exposure groups, reaching 42.63% and 40.69% below baseline, respectively,
+-- 		within the 11+ exposure group.
+-- Comment and forward rates declined by 49.57% and 75.82%, respectively, within the 11+ exposure group.
+-- Like rates declined by 45.82% within the 6-10 exposure group before recovering to 26.63% above baseline within the 11+ exposure group.
+-- Follow rates exhibited no consistent directional pattern.
+
+-- Interpretation:
+-- Increasing negative feedback alongside declining consumption and secondary engagement metrics is consistent with potential creator exposure fatigue.
+-- However, differences in recommendation surface composition, creator affinity, user populations and declining sample sizes may influence these relationships.
+-- Relative changes involving low-frequency engagement events should be interpreted alongside absolute rates, percentage-point changes and underlying event counts.
+
+
+-- 1.6 Secondary Engagement Changes Between Consecutive Exposure Groups
+
+-- How do secondary engagement metrics change between successive daily creator exposure groups?
+-- LAG() retrieves the engagement rate associated with the immediately preceding exposure group.
+-- Percentage-point and relative percetage changes are calculated to identify where engagement declines or negative feeback increases most sharply.
+
+WITH previous_secondary_engagement AS (
+	SELECT 
+		*,
+		LAG(daily_creator_exposure_group) OVER exposure_window AS
+			previous_exposure_group,
+		LAG(like_rate_pct) OVER exposure_window AS
+			previous_like_rate_pct,
+		LAG(follow_rate_pct) OVER exposure_window AS
+			previous_follow_rate_pct,
+		LAG(comment_rate_pct) OVER exposure_window AS
+			previous_comment_rate_pct,
+		LAG(forward_rate_pct) OVER exposure_window
+            AS previous_forward_rate_pct,
+
+        LAG(profile_entry_rate_pct) OVER exposure_window
+            AS previous_profile_entry_rate_pct,
+
+        LAG(negative_feedback_rate_pct) OVER exposure_window
+            AS previous_negative_feedback_rate_pct,
+
+        LAG(excess_playback_rate_pct) OVER exposure_window
+            AS previous_excess_playback_rate_pct
+
+    FROM
+        secondary_engagement_by_daily_creator_exposure
+
+    WINDOW exposure_window AS (
+        ORDER BY exposure_order
+    )
+	
+)
+SELECT 
+	daily_creator_exposure_group,
+	previous_exposure_group,
+	exposure_order,
+	total_interactions,
+	distinct_users,
+	eligible_interactions,
+	-- Like rate
+    ROUND(
+        like_rate_pct, 4
+    ) AS like_rate_pct,
+    ROUND(
+        like_rate_pct - previous_like_rate_pct, 4
+    ) AS like_rate_change_pp,
+    ROUND(
+        (like_rate_pct - previous_like_rate_pct) * 100.0 /
+        NULLIF(previous_like_rate_pct, 0), 4
+    ) AS like_rate_change_pct,
+
+    -- Follow rate
+    ROUND(
+        follow_rate_pct, 4
+    ) AS follow_rate_pct,
+    ROUND(
+        follow_rate_pct - previous_follow_rate_pct, 4
+    ) AS follow_rate_change_pp,
+    ROUND(
+        (follow_rate_pct - previous_follow_rate_pct) * 100.0 /
+        NULLIF(previous_follow_rate_pct, 0), 4
+    ) AS follow_rate_change_pct,
+
+    -- Comment rate
+    ROUND(
+        comment_rate_pct, 4
+    ) AS comment_rate_pct,
+    ROUND(
+        comment_rate_pct - previous_comment_rate_pct, 4
+    ) AS comment_rate_change_pp,
+    ROUND(
+        (comment_rate_pct - previous_comment_rate_pct) * 100.0 /
+        NULLIF(previous_comment_rate_pct, 0), 4
+    ) AS comment_rate_change_pct,
+
+    -- Forward rate
+    ROUND(
+        forward_rate_pct, 4
+    ) AS forward_rate_pct,
+    ROUND(
+        forward_rate_pct - previous_forward_rate_pct, 4
+    ) AS forward_rate_change_pp,
+    ROUND(
+        (forward_rate_pct - previous_forward_rate_pct) * 100.0 /
+        NULLIF(previous_forward_rate_pct, 0), 4
+    ) AS forward_rate_change_pct,
+
+    -- Profile entry rate
+    ROUND(
+        profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_pct,
+    ROUND(
+        profile_entry_rate_pct - previous_profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_change_pp,
+    ROUND(
+        (profile_entry_rate_pct - previous_profile_entry_rate_pct)
+        * 100.0 /
+        NULLIF(previous_profile_entry_rate_pct, 0), 4
+    ) AS profile_entry_rate_change_pct,
+
+    -- Negative feedback rate
+    ROUND(
+        negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_pct,
+    ROUND(
+        negative_feedback_rate_pct - previous_negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_change_pp,
+    ROUND(
+        (negative_feedback_rate_pct - previous_negative_feedback_rate_pct)
+        * 100.0 /
+        NULLIF(previous_negative_feedback_rate_pct, 0), 4
+    ) AS negative_feedback_rate_change_pct,
+
+    -- Excess playback rate
+    ROUND(
+        excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_pct,
+    ROUND(
+        excess_playback_rate_pct - previous_excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_change_pp,
+    ROUND(
+        (excess_playback_rate_pct - previous_excess_playback_rate_pct)
+        * 100.0 /
+        NULLIF(previous_excess_playback_rate_pct, 0), 4
+    ) AS excess_playback_rate_change_pct
+
+FROM
+    previous_secondary_engagement
+ORDER BY
+    exposure_order;
+
+-- Findings:
+-- The largest relative increase in negative feedback occurred between the first and second daily creator exposures, increasing by 100.55%.
+-- The largest absolute increase in negative feedback occurred between the fifth and 6-10 exposure groups, increasing by 0.2135 percentage points.
+-- The transition from the fifth to the 6-10 exposure group exhibited declines across all positive engagement indicators and excess playback, accompanied by a
+-- 		49.03% relative increase in negative feedback.
+-- Profile entry and excess playback rates declined consistently across every consecutive exposure group.
+-- The 11+ exposure group exhibited a 133.74% relative increase in like rate and a 5.14% relative decline in negative feedback compared with the 6-10 group.
+-- However, comment, forward, profile entry and excess playback rates continued to decline.
+
+-- Interpretation:
+-- The observed patterns suggest that engagement responses vary across different levels of repeated creator exposure.
+-- The transition into the 6-10 exposure group warrants further investigation due to simultaneous declines in positive engagement and increasing negative feedback.
+-- Differences in user populations, creator affinity, recommendation surface composition and sample sizes may contribute to these patterns.
+-- Grouped exposure comparisons cannot establish a precise fatigue threshold or a causal relationship between repeated exposure and engagement deterioration.
+
+-- 1.7 Summary of Engagement Patterns Across Daily Creator Exposure Groups
+--	----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- 1.7.1 Primary Engagement Patterns
+-- ----------------------------------------------------------------------------
+
+-- Primary engagement metrics generally declined as daily exposure to the same creator increased.
+-- Compared with the first exposure, the 6-10 exposure group recorded a 21.18% decline in click rate and a 24.78% decline in long-view rate.
+-- Average and median capped watch-time percentages declined consistently across all successive exposure groups.
+-- By the 11+ exposure group, average capped watch-time percentage had declined by 37.80%, while median capped watch-time percentage had declined by 85.92% relative
+-- 	to the first-exposure baseline.
+-- The largest relative decline across all four primary engagement metrics occurred between the first and second daily creator exposures when comparing
+-- 	consecutive exposure groups.
+
+-- 1.7.2 Secondary Engagement Patterns
+-- ----------------------------------------------------------------------------
+
+-- Profile entry and excess playback rates declined consistently as daily creator exposure increased.
+-- Compared with the first exposure, the 11+ exposure group recorded a 42.63% decline in profile entry rate and a 40.69% decline in excess playback rate.
+-- Comment and forward rates exhibited overall downward trends, although intermediate fluctuations were observed.
+-- Negative feedback increased from 0.0833% at the first exposure to 0.6489% within the 6-10 exposure group.
+-- This represents an increase of 0.5656 percentage points and a relative increase of 679.21%.
+-- Like and follow rates exhibited less consistent patterns, suggesting that different engagement behaviours may respond differently to repeated creator exposure.
+
+-- 1.7.3 Potential Recommendation Fatigue Signals
+-- ----------------------------------------------------------------------------
+
+-- Several observed patterns are consistent with potential recommendation fatigue associated with repeated exposure to the same creator.
+-- These include:
+
+-- 1. Declining click and long-view rates.
+-- 2. Consistent reductions in capped watch-time percentages.
+-- 3. Declining profile entry and excess playback rates.
+-- 4. Increasing negative feedback across most exposure groups.
+-- 5. Simultaneous deterioration across multiple engagement metrics within the 6-10 exposure group relative to the fifth exposure.
+
+-- The transition from the first to the second exposure and the transition into the 6-10 exposure group warrant further investigation.
+-- The recovery in click, long-view and like rates within the 11+ exposure group suggests that the relationship between repeated exposure and engagement may be nonlinear.
+
+-- 1.7.4 Analytical Limitations
+-- ----------------------------------------------------------------------------
+
+-- Recommendation surface composition:
+-- The distribution of recommendation surfaces changes considerably across daily creator exposure groups.
+-- Tab 1 accounted for 67.33% of first-exposure interactions compared with 31.39% of interactions within the 11+ group.
+-- Conversely, Tab 0 increased from 20.19% to 34.55% across the same exposure groups.
+-- Given the substantial differences in baseline engagement across recommendation surfaces, changes in surface composition may contribute to aggregate engagement trends.
+
+-- Sample size and population differences:
+--Interaction volumes declined from 10,212,196 records at the first exposure to 5,199 records at 11+ exposures.
+-- The number of distinct users also declined from 1,000 to 250 across these exposure groups.
+-- Higher exposure groups may represent users and creators with different underlying engagement characteristics.
+
+-- Watch-time eligibility:
+-- Watch-time eligibility increased from 91.65% at the first exposure to 99.04% within the 11+ exposure group.
+-- Differences in eligibility may influence comparisonsof watch-time metrics across exposure groups.
+
+-- Low-frequency engagement events:
+-- Relative changes in infrequent events, particularly follows, comments and forwards, may be sensitive to small changes in underlying event counts.
+
+-- Exposure grouping:
+-- The 6-10 and 11+ exposure groups combine multiple exposure occasions, limiting the identification of precise exposure thresholds.
+
+-- Causal interpretation:
+-- These findings represent aggregate observational associations. 
+-- They do not establish that repeated creator exposure causes engagement deterioration.
+
+-- 1.7.5 Implications for Subsequent Analysis
+-- ----------------------------------------------------------------------------
+
+-- Subsequent analysis will investigate whether the observed engagement patterns persist when accounting for recommendation surface composition and the time
+-- 	elapsed between consecutive creator exposures.
+
+-- Further investigation will assess:
+
+-- 1. Engagement patterns within individual recommendation surfaces.
+
+-- 2. Engagement differences across creator exposure intervals.
+
+-- 3. The combined relationship between exposure frequency, exposure intervals and user engagement.
+
+-- 4. The consistency of observed fatigue signals across different user and creator populations.
+
+-- These analyses will help assess whether the observed engagement deterioration persists after accounting for differences in exposure context.
