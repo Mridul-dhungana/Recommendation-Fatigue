@@ -725,3 +725,784 @@ ORDER BY
 -- 4. The consistency of observed fatigue signals across different user and creator populations.
 
 -- These analyses will help assess whether the observed engagement deterioration persists after accounting for differences in exposure context.
+
+
+-- ============================================================================
+-- 2. Engagement Analysis Across Recommendation Surfaces
+-- ============================================================================
+
+-- The tab variable identifies the application contextin which a video interaction occurred and is used as
+-- 	a proxy for recommendation surface.
+-- Individual tab identifiers are retained because their corresponding interface names have not been established.
+-- Engagement patterns are therefore interpreted at the tab level without assuming specific interface functions
+-- 	or user intentions.
+
+-- 2.1 Primary Engagement by Recommendation Surface and Exposure Group
+
+-- Do primary engagement metrics decline with repeated daily
+-- creator exposure within individual recommendation surfaces?
+
+CREATE OR REPLACE VIEW primary_engagement_by_surface_exposure AS
+SELECT
+    tab,
+    daily_creator_exposure_group,
+    MIN(daily_creator_exposure_number) AS
+        exposure_order,
+    COUNT(*) AS
+        total_interactions,
+    COUNT(DISTINCT(
+        user_id, author_id, interaction_date, time_ms
+    )) AS distinct_exposure_occasions,
+    COUNT(DISTINCT user_id) AS
+        distinct_users,
+    COUNT(DISTINCT author_id) AS
+        distinct_creators,
+    SUM(watch_time_eligible) AS
+        eligible_interactions,
+    AVG(watch_time_eligible) * 100.0 AS
+        watch_time_eligibility_pct,
+    AVG(is_click) * 100.0 AS
+        click_rate_pct,
+    AVG(long_view) * 100.0 AS
+        long_view_rate_pct,
+    AVG(watch_time_ratio_capped) * 100.0 AS
+        avg_capped_watch_time_pct,
+    (PERCENTILE_CONT(0.50) WITHIN GROUP(
+        ORDER BY watch_time_ratio_capped
+    ))::NUMERIC * 100.0 AS
+        median_capped_watch_time_pct
+FROM
+    interactions_with_engagement_features
+WHERE
+    tab IS NOT NULL
+GROUP BY
+    tab,
+    daily_creator_exposure_group;
+
+SELECT	
+	tab,
+	daily_creator_exposure_group,
+	exposure_order,
+	total_interactions, 
+	distinct_exposure_occasions, 
+	distinct_users,
+	distinct_creators, 
+	eligible_interactions,
+	ROUND(watch_time_eligibility_pct, 4) AS
+        watch_time_eligibility_pct,
+    ROUND(click_rate_pct, 4) AS
+        click_rate_pct,
+    ROUND(long_view_rate_pct, 4) AS
+        long_view_rate_pct,
+    ROUND(avg_capped_watch_time_pct, 4) AS
+        avg_capped_watch_time_pct,
+    ROUND(median_capped_watch_time_pct, 4) AS
+        median_capped_watch_time_pct
+FROM
+    primary_engagement_by_surface_exposure
+ORDER BY
+    tab,
+    exposure_order;
+
+-- Engagement patterns varied considerably across recommendation surfaces. Tab 4 exhibited consistent declines across all four primary engagement metrics as daily creator exposure increased.
+-- Tab 1 exhibited comparatively smaller declines in click and long-view rates, while Tab 0 maintained low watch-time engagement across exposure groups.
+-- These findings warrant surface-specific baseline comparisons. 
+
+-- 2.2 Primary Engagement Changes Relative to Surface-Speicific Baselines. 
+
+-- How do primary engagement metrics change relatice to first daily creator exposure within each recommendation surface?
+-- FIRST_VALUE() establishes a seperate baseline for each recommendation surface using PARTITION BY TAB
+
+WITH surface_engagement_baseline AS(
+	SELECT
+		*, 
+		FIRST_VALUE(click_rate_pct) OVER exposure_window AS
+			baseline_click_rate_pct,
+		FIRST_VALUE(long_view_rate_pct) OVER exposure_window AS
+			baseline_long_view_rate_pct,
+		FIRST_VALUE(avg_capped_watch_time_pct) OVER exposure_window AS
+			baseline_avg_capped_watch_time_pct,
+		FIRST_VALUE(median_capped_watch_time_pct) OVER exposure_window AS
+			baseline_median_capped_watch_time_pct
+	FROM
+		primary_engagement_by_surface_exposure
+
+	WINDOW exposure_window AS(
+		PARTITION BY tab
+		ORDER BY exposure_order
+	)
+)
+
+SELECT 
+	tab, 
+	daily_creator_exposure_group,
+	exposure_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+
+    -- Click rate
+    ROUND(
+        click_rate_pct, 4
+    ) AS click_rate_pct,
+    ROUND(
+        click_rate_pct - baseline_click_rate_pct, 4
+    ) AS click_rate_change_pp,
+    ROUND(
+        (click_rate_pct - baseline_click_rate_pct) * 100.0 /
+        NULLIF(baseline_click_rate_pct, 0), 4
+    ) AS click_rate_change_pct,
+
+    -- Long-view rate
+    ROUND(
+        long_view_rate_pct, 4
+    ) AS long_view_rate_pct,
+    ROUND(
+        long_view_rate_pct - baseline_long_view_rate_pct, 4
+    ) AS long_view_rate_change_pp,
+    ROUND(
+        (long_view_rate_pct - baseline_long_view_rate_pct) * 100.0 /
+        NULLIF(baseline_long_view_rate_pct, 0), 4
+    ) AS long_view_rate_change_pct,
+
+    -- Average capped watch time
+    ROUND(
+        avg_capped_watch_time_pct, 4
+    ) AS avg_capped_watch_time_pct,
+    ROUND(
+        avg_capped_watch_time_pct - baseline_avg_capped_watch_time_pct, 4
+    ) AS avg_watch_time_change_pp,
+    ROUND(
+        (avg_capped_watch_time_pct - baseline_avg_capped_watch_time_pct)
+        * 100.0 /
+        NULLIF(baseline_avg_capped_watch_time_pct, 0), 4
+    ) AS avg_watch_time_change_pct,
+
+    -- Median capped watch time
+    ROUND(
+        median_capped_watch_time_pct, 4
+    ) AS median_capped_watch_time_pct,
+    ROUND(
+        median_capped_watch_time_pct - baseline_median_capped_watch_time_pct, 4
+    ) AS median_watch_time_change_pp,
+    ROUND(
+        (median_capped_watch_time_pct - baseline_median_capped_watch_time_pct)
+        * 100.0 /
+        NULLIF(baseline_median_capped_watch_time_pct, 0), 4
+    ) AS median_watch_time_change_pct
+
+FROM
+    surface_engagement_baseline
+ORDER BY
+    tab,
+    exposure_order;
+
+-- Tab 4 exhibited consistent declines across all primary engagement metrics, with average and median capped watch-time percentages declining by 45.67% and 79.70% respectively 
+--		at 11+ exposures relative to baseline. 
+-- Tab 1 exhibited comparatively stable click rates despite susbtantial declines in median capped watch time. 
+-- The magnitude of engagement deterioiration varied across recommendation surface. 
+
+-- 2.3 Secondary Engagement by Recommendation Surface and Exposure Group
+
+-- How do secondary engagement metrics and negative feedback vary across daily creator exposure groups within individual recommendation surfaces?
+
+CREATE OR REPLACE VIEW secondary_engagement_by_surface_exposure AS
+	SELECT 	
+		tab, 
+		daily_creator_exposure_group,
+		MIN(daily_creator_exposure_number) AS
+			exposure_order,
+		COUNT(*) AS
+			total_interactions, 
+		COUNT(DISTINCT(user_id, author_id, interaction_date, time_ms)) AS
+			distinct_exposure_occasions,
+		COUNT(DISTINCT user_id) AS
+			distinct_users, 
+		COUNT(DISTINCT author_id) AS
+			distinct_creators,
+		SUM(watch_time_eligible) AS
+			eligible_interactions, 
+		AVG(is_like) * 100.0 AS
+			like_rate_pct, 
+		AVG(is_follow) * 100.0 AS
+			follow_rate_pct, 
+		AVG(is_comment) * 100.0 AS
+			comment_rate_pct, 
+		AVG(is_forward) * 100.0 AS
+			forward_rate_pct, 
+		AVG(is_profile_enter) * 100.0 AS
+			profile_entry_rate_pct, 
+		SUM(is_hate) AS
+			total_negative_feedback,
+		AVG(is_hate) * 100.0  AS
+			negative_feedback_rate_pct,
+		AVG(is_excess_playback)* 100.0 AS
+			excess_playback_rate_pct
+	FROM 
+		interactions_with_engagement_features
+	WHERE
+		tab IS NOT NULL
+	GROUP BY 
+		tab, 
+		daily_creator_exposure_group
+	ORDER BY 
+		tab,
+		exposure_order;
+
+
+
+SELECT
+	tab, 
+	distinct_exposure_occasions,
+	daily_creator_exposure_group,
+	exposure_order,
+	total_interactions, 
+	distinct_users, 
+	distinct_creators,
+	eligible_interactions, 
+	ROUND(
+		like_rate_pct, 4
+	)AS like_rate_pct, 
+	ROUND(
+		follow_rate_pct, 4
+	)AS follow_rate_pct, 
+	ROUND(
+		comment_rate_pct, 4
+	)AS comment_rate_pct, 
+	ROUND(
+		forward_rate_pct, 4
+	)AS forward_rate_pct,
+	ROUND(
+		profile_entry_rate_pct, 4
+	) AS profile_entry_rate_pct, 
+    total_negative_feedback,
+	ROUND(
+		negative_feedback_rate_pct, 4
+	)AS negative_feedback_rate_pct,
+	ROUND(
+		excess_playback_rate_pct, 4
+	)AS excess_playback_rate_pct
+FROM
+	secondary_engagement_by_surface_exposure
+ORDER BY 
+	tab, 
+	exposure_order;
+
+-- Negative feedback was heavily concentrated within Tab 0, accounting for 98.92% of negative feedback events within the 6-10 exposure group
+--	 despite representing only 34.81% of interactions within that group.
+-- Tab 1 exhibited consistently declining like rates, while Tab 4 exhibited increasing like rates at higher exposure frequencies despite declining consumption engagement.
+-- Excess playback rates declined consistently across Tab 4, decreasing from 27.55% at first exposure to 10.34% within the 11+ exposure group.
+
+-- 2.3.1 Contribution of Recommendation Surfaces to Negative Feedback 
+-- Do recommendation surfaces contribute disproportionately to negative feedback relative to their interaction share within each daily creator exposure group?
+
+WITH surface_feedback_totals AS(
+	SELECT
+		tab,
+		daily_creator_exposure_group,
+		exposure_order,
+		total_interactions,
+		total_negative_feedback,
+		negative_feedback_rate_pct,
+
+		SUM(total_interactions) OVER exposure_window AS
+			exposure_group_interactions, 
+
+		SUM(total_negative_feedback) OVER exposure_window AS
+			exposure_group_negative_feedback
+ 	FROM
+	 	secondary_engagement_by_surface_exposure
+	WINDOW exposure_window AS(
+		PARTITION BY daily_creator_exposure_group
+	)		
+),
+surface_feedback_shares AS(
+	SELECT 
+		*, 
+		total_interactions * 100.0 /
+			NULLIF(exposure_group_interactions, 0)
+				AS interaction_share_pct,
+
+		total_negative_feedback * 100.0 /
+			NULLIF(exposure_group_negative_feedback, 0)
+				AS negative_feedback_share_pct
+	FROM
+		surface_feedback_totals
+)
+SELECT 
+	tab, 
+	daily_creator_exposure_group,
+	exposure_order,
+	total_interactions,
+	exposure_group_interactions,
+	total_negative_feedback,
+	exposure_group_negative_feedback,
+
+	ROUND(
+		negative_feedback_rate_pct, 4
+	)AS negative_feedback_rate_pct,
+
+	ROUND(
+		interaction_share_pct, 4
+	)AS interaction_share_pct,
+
+	ROUND(
+		negative_feedback_share_pct, 4
+	)AS negative_feedback_share_pct,
+
+	ROUND(
+		negative_feedback_share_pct - interaction_share_pct, 4
+	)AS negative_feedback_share_gap_pp
+
+FROM
+	surface_feedback_shares
+ORDER BY 
+	exposure_order,
+	negative_feedback_share_pct DESC,
+	tab;
+
+-- Tab 0 was consistently overrepresented in negative feedback across all daily creator exposure groups.
+-- From the third exposure onward, Tab 0 accounted for more than 92% of negative feedback events, with the largest contribution 
+--	gap of 65.13 percentage points occuring at the third exposure. 
+
+-- 2.4 Secondary Engagement Changes Relative to Surface-Specific Baselines
+
+-- How do secondary engagement metrics and negative feedback change relative to first daily creator exposure within each recommendation surface?
+
+WITH surface_secondary_engagement_baseline AS (
+    SELECT
+        *,
+        FIRST_VALUE(like_rate_pct) OVER exposure_window AS
+            baseline_like_rate_pct,
+
+        FIRST_VALUE(follow_rate_pct) OVER exposure_window AS
+            baseline_follow_rate_pct,
+
+        FIRST_VALUE(comment_rate_pct) OVER exposure_window AS
+            baseline_comment_rate_pct,
+
+        FIRST_VALUE(forward_rate_pct) OVER exposure_window AS
+            baseline_forward_rate_pct,
+
+        FIRST_VALUE(profile_entry_rate_pct) OVER exposure_window AS
+            baseline_profile_entry_rate_pct,
+
+        FIRST_VALUE(negative_feedback_rate_pct) OVER exposure_window AS
+            baseline_negative_feedback_rate_pct,
+
+        FIRST_VALUE(excess_playback_rate_pct) OVER exposure_window AS
+            baseline_excess_playback_rate_pct
+
+    FROM
+        secondary_engagement_by_surface_exposure
+
+    WINDOW exposure_window AS (
+        PARTITION BY tab
+        ORDER BY exposure_order
+    )
+)
+
+SELECT
+    tab,
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+    total_negative_feedback,
+
+    -- Like rate
+    ROUND(
+        like_rate_pct, 4
+    ) AS like_rate_pct,
+    ROUND(
+        like_rate_pct - baseline_like_rate_pct, 4
+    ) AS like_rate_change_pp,
+    ROUND(
+        (like_rate_pct - baseline_like_rate_pct) * 100.0 /
+        NULLIF(baseline_like_rate_pct, 0), 4
+    ) AS like_rate_change_pct,
+
+    -- Follow rate
+    ROUND(
+        follow_rate_pct, 4
+    ) AS follow_rate_pct,
+    ROUND(
+        follow_rate_pct - baseline_follow_rate_pct, 4
+    ) AS follow_rate_change_pp,
+    ROUND(
+        (follow_rate_pct - baseline_follow_rate_pct) * 100.0 /
+        NULLIF(baseline_follow_rate_pct, 0), 4
+    ) AS follow_rate_change_pct,
+
+    -- Comment rate
+    ROUND(
+        comment_rate_pct, 4
+    ) AS comment_rate_pct,
+    ROUND(
+        comment_rate_pct - baseline_comment_rate_pct, 4
+    ) AS comment_rate_change_pp,
+    ROUND(
+        (comment_rate_pct - baseline_comment_rate_pct) * 100.0 /
+        NULLIF(baseline_comment_rate_pct, 0), 4
+    ) AS comment_rate_change_pct,
+
+    -- Forward rate
+    ROUND(
+        forward_rate_pct, 4
+    ) AS forward_rate_pct,
+    ROUND(
+        forward_rate_pct - baseline_forward_rate_pct, 4
+    ) AS forward_rate_change_pp,
+    ROUND(
+        (forward_rate_pct - baseline_forward_rate_pct) * 100.0 /
+        NULLIF(baseline_forward_rate_pct, 0), 4
+    ) AS forward_rate_change_pct,
+
+    -- Profile entry rate
+    ROUND(
+        profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_pct,
+    ROUND(
+        profile_entry_rate_pct - baseline_profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_change_pp,
+    ROUND(
+        (profile_entry_rate_pct - baseline_profile_entry_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_profile_entry_rate_pct, 0), 4
+    ) AS profile_entry_rate_change_pct,
+
+    -- Negative feedback rate
+    ROUND(
+        negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_pct,
+    ROUND(
+        negative_feedback_rate_pct - baseline_negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_change_pp,
+    ROUND(
+        (negative_feedback_rate_pct - baseline_negative_feedback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_negative_feedback_rate_pct, 0), 4
+    ) AS negative_feedback_rate_change_pct,
+
+    -- Excess playback rate
+    ROUND(
+        excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_pct,
+    ROUND(
+        excess_playback_rate_pct - baseline_excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_change_pp,
+    ROUND(
+        (excess_playback_rate_pct - baseline_excess_playback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_excess_playback_rate_pct, 0), 4
+    ) AS excess_playback_rate_change_pct
+
+FROM
+    surface_secondary_engagement_baseline
+ORDER BY
+    tab,
+    exposure_order;
+
+-- Within Tab 0, negative feedback increased by 546.99% at 6-10 exposures relative to its first-exposure baseline.
+-- Tab 1 exhibited consistently declining like rates, while Tab 4 recorded a 260.95% increase in like rate alongside at 62.45% decline in excess playback at 11+ exposures
+-- Relative changes involving low-frequency events should be interpreted alongside underlying event counts. 
+
+-- 2.5 Comparison of Engagement Patterns Across Major Recommendation Surfaces
+
+-- How do primary and secondary engagement patterns differ across major recommendation surfaces as repeated daily creator exposure increases?
+-- The analysis focuses on Tab 0, 1 and 4, which collectively account for approximately 94.88% of interaction records. 
+CREATE OR REPLACE VIEW major_surface_engagement_comparison AS
+WITH combined_surface_engagement AS(
+	SELECT 
+		p.tab, 
+		p.daily_creator_exposure_group,
+		p.exposure_order,
+		p.total_interactions,
+		p.distinct_users,
+		p.eligible_interactions,
+		p.watch_time_eligibility_pct,
+		s.total_negative_feedback,
+
+		-- Primary engagement metrics
+		p.click_rate_pct,
+		p.long_view_rate_pct,
+		p.avg_capped_watch_time_pct,
+		p.median_capped_watch_time_pct,
+
+		-- Seoncary engagement metrics
+		s.like_rate_pct,
+		s.follow_rate_pct,
+		s.comment_rate_pct,
+		s.forward_rate_pct,
+		s.profile_entry_rate_pct,
+		s.negative_feedback_rate_pct,
+		s.excess_playback_rate_pct
+
+	FROM 
+		primary_engagement_by_surface_exposure p 
+	INNER JOIN
+		secondary_engagement_by_surface_exposure s
+	ON
+		p.tab= s.tab
+		AND p.daily_creator_exposure_group= 
+			s.daily_creator_exposure_group
+	WHERE
+		p.tab IN (0,1,4)
+),
+
+surface_engagement_baselines AS(
+	SELECT 
+		*, 
+		FIRST_VALUE(click_rate_pct) OVER exposure_window AS
+			baseline_click_rate_pct,
+
+		FIRST_VALUE(long_view_rate_pct) OVER exposure_window AS
+            baseline_long_view_rate_pct,
+
+        FIRST_VALUE(avg_capped_watch_time_pct) OVER exposure_window AS
+            baseline_avg_capped_watch_time_pct,
+
+        FIRST_VALUE(like_rate_pct) OVER exposure_window AS
+            baseline_like_rate_pct,
+
+        FIRST_VALUE(negative_feedback_rate_pct) OVER exposure_window AS
+            baseline_negative_feedback_rate_pct
+	FROM
+		combined_surface_engagement
+
+	WINDOW exposure_window AS(
+		PARTITION BY tab
+		ORDER BY exposure_order
+	)
+)
+
+SELECT
+	-- Grouping and sample size
+    tab,
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+    watch_time_eligibility_pct,
+    total_negative_feedback,
+
+    -- Primary engagement metrics
+    click_rate_pct,
+    long_view_rate_pct,
+    avg_capped_watch_time_pct,
+    median_capped_watch_time_pct,
+
+    -- Secondary engagement metrics
+    like_rate_pct,
+    follow_rate_pct,
+    comment_rate_pct,
+    forward_rate_pct,
+    profile_entry_rate_pct,
+    negative_feedback_rate_pct,
+    excess_playback_rate_pct,
+
+    -- Percentage-point changes relative to first exposure
+    click_rate_pct - baseline_click_rate_pct AS
+        click_rate_change_pp,
+
+    long_view_rate_pct - baseline_long_view_rate_pct AS
+        long_view_rate_change_pp,
+
+    avg_capped_watch_time_pct - baseline_avg_capped_watch_time_pct AS
+        avg_watch_time_change_pp,
+
+    like_rate_pct - baseline_like_rate_pct AS
+        like_rate_change_pp,
+
+    negative_feedback_rate_pct - baseline_negative_feedback_rate_pct AS
+        negative_feedback_rate_change_pp
+
+FROM
+    surface_engagement_baselines;
+
+
+SELECT
+    tab,
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+    ROUND(watch_time_eligibility_pct, 4) AS
+        watch_time_eligibility_pct,
+    total_negative_feedback,
+
+    -- Primary engagement metrics
+    ROUND(click_rate_pct, 4) AS
+        click_rate_pct,
+    ROUND(long_view_rate_pct, 4) AS
+        long_view_rate_pct,
+    ROUND(avg_capped_watch_time_pct, 4) AS
+        avg_capped_watch_time_pct,
+    ROUND(median_capped_watch_time_pct, 4) AS
+        median_capped_watch_time_pct,
+
+    -- Secondary engagement metrics
+    ROUND(like_rate_pct, 4) AS
+        like_rate_pct,
+    ROUND(follow_rate_pct, 4) AS
+        follow_rate_pct,
+    ROUND(comment_rate_pct, 4) AS
+        comment_rate_pct,
+    ROUND(forward_rate_pct, 4) AS
+        forward_rate_pct,
+    ROUND(profile_entry_rate_pct, 4) AS
+        profile_entry_rate_pct,
+    ROUND(negative_feedback_rate_pct, 4) AS
+        negative_feedback_rate_pct,
+    ROUND(excess_playback_rate_pct, 4) AS
+        excess_playback_rate_pct,
+
+    -- Percentage-point changes
+    ROUND(click_rate_change_pp, 4) AS
+        click_rate_change_pp,
+    ROUND(long_view_rate_change_pp, 4) AS
+        long_view_rate_change_pp,
+    ROUND(avg_watch_time_change_pp, 4) AS
+        avg_watch_time_change_pp,
+    ROUND(like_rate_change_pp, 4) AS
+        like_rate_change_pp,
+    ROUND(negative_feedback_rate_change_pp, 4) AS
+        negative_feedback_rate_change_pp
+
+FROM
+    major_surface_engagement_comparison
+ORDER BY
+    exposure_order,
+    tab;
+
+-- Engagement patterns differed substantially across the three major recommendation surfaces.
+-- Tab 0 exhibited the largest increase in negative feedback, while Tab 4 exhibited the largest percentage-point declines in click rate, 
+--		long-view rate and average capped watch time.
+-- Tab 1 maintained comparatively stable click rates despite declining like rates and consumption depth.
+
+-- 2.5.1 Validating consolidated surface engagement metrics
+
+SELECT 
+	COUNT(*) AS
+		total_records,
+	COUNT(DISTINCT(tab, daily_creator_exposure_group)) AS
+        distinct_surface_exposure_combinations,
+    COUNT(DISTINCT tab) AS
+        distinct_surfaces,
+    COUNT(DISTINCT daily_creator_exposure_group) AS
+        distinct_exposure_groups,
+    SUM(total_interactions) AS
+        total_interactions,
+    SUM(eligible_interactions) AS
+        total_eligible_interactions,
+    SUM(total_negative_feedback) AS
+        total_negative_feedback
+FROM
+    major_surface_engagement_comparison;
+
+-- Validation confirmed that all 21 expected surface-exposure combinations were preserved without duplication.
+-- Interaction volumes, watch-time eligibility counts and negative feeback totals reconciled with the source views.
+
+
+-- 2.6 Consolidated Fidnings and Interpretation
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- 2.6.1 Overview of Surface-Specific Engagement Patterns
+------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Recommendation surfaces exhibited substantial differences in baseline engagement and responses to repeated daily creator exposure.
+-- Tabs 0, 1 and 4 collectively accounted for approximately 94.88% of all interaction records.
+-- The engagement declines identified in Section 1 persisted within individual recommendation surfaces, although their magnitude and consistency varied considerably.
+
+-- 2.6.2 Tab 0 - Increasing Negative Feedback
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Tab 0 exhibited the highest negative feedback rates among the three major recommendation surfaces.
+-- Negative feedback increased from 0.2850% at first exposure to 1.8440% within the 6-10 exposure group, representing a relative increase of 546.99%.
+-- Within the 6-10 exposure group, Tab 0 accounted for 34.81% of interactions but 98.92% of negative feedback events.
+-- Tab 0 was consistently overrepresented in negative feedback across all exposure groups, suggesting that recommendation context may influence explicit negative engagement.
+
+
+-- 2.6.3 Tab 1 - Declining Engagement Depth
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Tab 1 represented the largest recommendation surface, accounting for approximately 66.40% of all interactions.
+-- At 11+ exposures, click and long-view rates declined by 1.95% and 4.76%, respectively, relative to first exposure.
+-- However, average and median capped watch-time percentages declined by 17.47% and 48.20%, respectively.
+-- Like rates also declined consistently, reaching 61.93% below the first-exposure baseline at 11+ exposures.
+-- These findings suggest that relatively stable click rates may coexist with declining consumption depth and positive engagement.
+
+
+-- 2.6.4 Tab 4 - Consistent Decline in Content Consumption
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Tab 4 exhibited the highest first-exposure click rate,long-view rate and capped watch-time percentages among the three major recommendation surfaces.
+-- All four primary engagement metrics declined consistently across successive exposure groups.
+
+-- At 11+ exposures, relative to first exposure:
+-- Click rate declined by 26.03%.
+-- Long-view rate declined by 38.85%.
+-- Average capped watch-time percentage declined by 45.67%.
+-- Median capped watch-time percentage declined by 79.70%.
+-- Excess playback rate declined by 62.45%.
+
+-- Conversely, the like rate increased by 260.95% at 11+ exposures relative to the first-exposure baseline.
+-- This divergence suggests that explicit positive engagement and content consumption may respond differently to repeated creator exposure.
+
+-- 2.6.5 Implications for Recommendation Fatigue
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- The aggregate engagement patterns identified in Section 1 appear to reflect a combination of changing recommendation surface composition and within-surface engagement changes.
+
+-- Three distinct patterns were observed:
+
+-- 1. Increasing explicit negative feedback within Tab 0.
+
+-- 2. Declining consumption depth and positive engagement within Tab 1 despite relatively stable click rates.
+
+-- 3. Consistent deterioration in consumption metrics within Tab 4 alongside increased likes at high exposures.
+
+-- These findings highlight the importance of evaluating recommendation fatigue through multiple engagement metrics and considering surface-specific recommendation strategies.
+-- A uniform creator exposure limit across all recommendation surfaces may overlook differences in user behaviour and engagement outcomes.
+
+
+-- 2.6.6 Analytical Limitations
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Exposure sequence:
+-- Daily creator exposure numbers were calculated across all recommendation surfaces. 
+-- Each interaction was subsequently associated with its corresponding recommendation surface.
+-- Consequently, exposure numbers represent the overall daily user-creator exposure sequence rather than exposure frequency exclusively within an individual surface.
+
+-- Sample size:
+-- Higher exposure groups contained substantially fewer interactions, users and creators, increasing uncertainty around observed engagement rates.
+
+-- Low-frequency events:
+-- Relative changes in follows, comments, forwards and negative feedback may be sensitive to small event counts.
+
+-- Recommendation context:
+-- Differences in content selection, user intent, interface design and feedback availability may influence observed engagement behaviour across recommendation surfaces.
+
+-- Causal interpretation:
+-- Surface-specific comparisons remain observational.
+-- User preferences, creator affinity, content characteristics and recommendation selection may contribute to the observed relationships.
+-- These findings do not establish a causal relationship between repeated creator exposure and engagement decline.
+
+
+-- 2.6.7 Implications for Subsequent Analysis
+-- --------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- The current analysis establishes that engagement patterns vary with both creator exposure frequency and recommendation surface.
+-- However, interactions within the same exposure group may occur at substantially different time intervals.
+
+-- Subsequent analysis will investigate whether the spacingbetween consecutive creator exposures is associated with:
+
+-- 1. Changes in click and long-view rates.
+-- 2. Changes in content consumption depth.
+-- 3. Changes in positive and negative engagement.
+-- 4. Differences in engagement across exposure frequencies.
+
+-- This will help assess whether exposure timing provides additional insight into potential recommendation fatigue beyond exposure frequency alone.
