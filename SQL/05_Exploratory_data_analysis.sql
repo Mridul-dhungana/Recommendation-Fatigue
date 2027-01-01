@@ -1506,3 +1506,861 @@ FROM
 -- 4. Differences in engagement across exposure frequencies.
 
 -- This will help assess whether exposure timing provides additional insight into potential recommendation fatigue beyond exposure frequency alone.
+
+-- ========================================================================================================================================================
+-- 3. Engagement Analysis Across Creator Exposure Intervals
+-- ========================================================================================================================================================
+
+-- This section investigates the relationship between the time elapsed since the previous same-day creator exposure and subsequent user engagement.
+-- First exposures are excluded because they have no preceding same-day creator exposure from which to calculate an interval
+
+-- 3.1 Distribution of Repeated Creator Exposure Intervals
+
+--  How are repeated creator exposures distributed across different time intervals?
+
+-- ============================================================================
+-- 3. Engagement Analysis Across Creator Exposure Intervals
+-- ============================================================================
+
+-- This section investigates the relationship between the time
+-- elapsed since the previous same-day creator exposure and
+-- subsequent user engagement.
+
+-- First exposures are excluded because they have no preceding
+-- same-day creator exposure from which to calculate an interval.
+
+-- 3.1 Distribution of Repeated Creator Exposure Intervals
+
+-- How are repeated creator exposures distributed across
+-- different time intervals?
+
+SELECT
+    exposure_interval_group,
+
+    CASE exposure_interval_group
+        WHEN 'Under_5_minutes' THEN 1
+        WHEN '5-30_minutes'    THEN 2
+        WHEN '30mins_2_hours'  THEN 3
+        WHEN '2-6hours'        THEN 4
+        WHEN '6-12hours'       THEN 5
+        WHEN '12+ hours'       THEN 6
+    END AS interval_order,
+
+    COUNT(*) AS
+        total_interactions,
+
+    COUNT(DISTINCT (
+        user_id, author_id, interaction_date, time_ms
+    )) AS distinct_exposure_occasions,
+
+    COUNT(DISTINCT user_id) AS
+        distinct_users,
+
+    COUNT(DISTINCT author_id) AS
+        distinct_creators,
+
+    MIN(exposure_gap_minutes) AS
+        minimum_interval_minutes,
+
+    MAX(exposure_gap_minutes) AS
+        maximum_interval_minutes,
+
+    ROUND(
+        AVG(exposure_gap_minutes), 4
+    ) AS average_interval_minutes,
+
+    ROUND(
+        (PERCENTILE_CONT(0.50) WITHIN GROUP (
+            ORDER BY exposure_gap_minutes
+        ))::NUMERIC, 4
+    ) AS median_interval_minutes,
+
+    ROUND(
+        COUNT(*) * 100.0 /
+        SUM(COUNT(*)) OVER(), 4
+    ) AS interaction_share_pct,
+
+    SUM(watch_time_eligible) AS
+        eligible_interactions,
+
+    ROUND(
+        AVG(watch_time_eligible) * 100.0, 4
+    ) AS watch_time_eligibility_pct
+
+FROM
+    interactions_with_engagement_features
+
+WHERE
+    daily_creator_exposure_number > 1
+
+GROUP BY
+    exposure_interval_group
+
+ORDER BY
+    interval_order;
+	
+
+-- The 2-6 hour interval accounted for the largest share of repeated-exposure interactions (26.60%).
+-- Approximately 49.73% of repeated-exposure interactions occurred between 30 minutes and 6 hours.
+-- Watch-time eligibility declined consistently from 95.95% within the shortest interval to 93.98% within the longest. 
+
+-- 3.2 Primary Engagement Across Creator Exposure Intervals 
+
+-- How do primary engagement metrics vary with the time elapsed between consecutive same-day creator exposures?
+
+CREATE OR REPLACE VIEW primary_engagement_by_exposure_interval AS
+SELECT
+	exposure_interval_group,
+
+    CASE exposure_interval_group
+        WHEN 'Under_5_minutes' THEN 1
+        WHEN '5-30_minutes'    THEN 2
+        WHEN '30mins_2_hours'  THEN 3
+        WHEN '2-6hours'        THEN 4
+        WHEN '6-12hours'       THEN 5
+        WHEN '12+ hours'       THEN 6
+    END AS interval_order,
+
+	-- Sample size features
+
+    COUNT(*) AS
+        total_interactions,
+
+    COUNT(DISTINCT (
+        user_id, author_id, interaction_date, time_ms
+    )) AS distinct_exposure_occasions,
+
+    COUNT(DISTINCT user_id) AS
+        distinct_users,
+
+    COUNT(DISTINCT author_id) AS
+        distinct_creators,
+
+	SUM(watch_time_eligible) AS
+		eligible_interactions, 
+
+	AVG(watch_time_eligible) * 100.0 AS
+		watch_time_eligibility_pct, 
+
+	-- Primary engagement metrics
+
+	AVG(is_click) * 100.0 AS
+		click_rate_pct, 
+
+	AVG(long_view) * 100.0 AS
+		long_view_rate_pct, 
+
+	AVG(watch_time_ratio_capped) * 100.0 AS
+		avg_capped_watch_time_pct, 
+
+	(PERCENTILE_CONT (0.50) WITHIN GROUP (
+		ORDER BY watch_time_ratio_capped
+	)) :: NUMERIC * 100.0 AS
+		median_capped_watch_time_pct
+
+FROM 
+	interactions_with_engagement_features
+
+WHERE 
+	daily_creator_exposure_number > 1
+
+GROUP BY 
+	exposure_interval_group;
+
+SELECT
+	exposure_interval_group,
+	interval_order,
+	total_interactions, 
+	distinct_exposure_occasions,
+	distinct_users,
+	distinct_creators,
+	eligible_interactions,
+	ROUND(
+		watch_time_eligibility_pct, 4
+	)AS watch_time_eligibility_pct, 
+	ROUND(
+		click_rate_pct, 4
+	)AS click_rate_pct, 
+	ROUND(
+		long_view_rate_pct, 4
+	)AS long_view_rate_pct, 
+	ROUND(
+		avg_capped_watch_time_pct, 4
+	)AS avg_capped_watch_time_pct,
+	ROUND(
+		median_capped_watch_time_pct, 4
+	)AS median_capped_watch_time_pct
+FROM
+	primary_engagement_by_exposure_interval
+ORDER BY 
+	interval_order;
+
+-- Click rate, long-view rate and average capped watch-time percentage increased consistently across successive exposure intervals.
+-- The 12+ hour interval exhibited the highest values across all four primary engagement metrics, while exposure occuring within five minutes exhibited the lowest.
+
+-- 3.3 Primary Engagement Changes Relative to the Shortest Exposure Interval 
+
+-- How do primary engagement metrics change relative to repeated creator exposures occuring within five minutes?
+-- FIRST_VALUE() establishes the shortest exposure interval as the reference group for engagement comparisons.
+
+WITH interval_engagement_baseline AS (
+    SELECT
+        *,
+        FIRST_VALUE(click_rate_pct) OVER interval_window AS
+            baseline_click_rate_pct,
+
+        FIRST_VALUE(long_view_rate_pct) OVER interval_window AS
+            baseline_long_view_rate_pct,
+
+        FIRST_VALUE(avg_capped_watch_time_pct) OVER interval_window AS
+            baseline_avg_capped_watch_time_pct,
+
+        FIRST_VALUE(median_capped_watch_time_pct) OVER interval_window AS
+            baseline_median_capped_watch_time_pct
+
+    FROM
+        primary_engagement_by_exposure_interval
+
+    WINDOW interval_window AS (
+        ORDER BY interval_order
+    )
+)
+
+SELECT
+    exposure_interval_group,
+    interval_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+
+    ROUND(
+        watch_time_eligibility_pct, 4
+    ) AS watch_time_eligibility_pct,
+
+    -- Click rate
+    ROUND(
+        click_rate_pct, 4
+    ) AS click_rate_pct,
+    ROUND(
+        click_rate_pct - baseline_click_rate_pct, 4
+    ) AS click_rate_change_pp,
+    ROUND(
+        (click_rate_pct - baseline_click_rate_pct) * 100.0 /
+        NULLIF(baseline_click_rate_pct, 0), 4
+    ) AS click_rate_change_pct,
+
+    -- Long-view rate
+    ROUND(
+        long_view_rate_pct, 4
+    ) AS long_view_rate_pct,
+    ROUND(
+        long_view_rate_pct - baseline_long_view_rate_pct, 4
+    ) AS long_view_rate_change_pp,
+    ROUND(
+        (long_view_rate_pct - baseline_long_view_rate_pct) * 100.0 /
+        NULLIF(baseline_long_view_rate_pct, 0), 4
+    ) AS long_view_rate_change_pct,
+
+    -- Average capped watch time
+    ROUND(
+        avg_capped_watch_time_pct, 4
+    ) AS avg_capped_watch_time_pct,
+    ROUND(
+        avg_capped_watch_time_pct - baseline_avg_capped_watch_time_pct, 4
+    ) AS avg_watch_time_change_pp,
+    ROUND(
+        (avg_capped_watch_time_pct - baseline_avg_capped_watch_time_pct)
+        * 100.0 /
+        NULLIF(baseline_avg_capped_watch_time_pct, 0), 4
+    ) AS avg_watch_time_change_pct,
+
+    -- Median capped watch time
+    ROUND(
+        median_capped_watch_time_pct, 4
+    ) AS median_capped_watch_time_pct,
+    ROUND(
+        median_capped_watch_time_pct - baseline_median_capped_watch_time_pct, 4
+    ) AS median_watch_time_change_pp,
+    ROUND(
+        (median_capped_watch_time_pct - baseline_median_capped_watch_time_pct)
+        * 100.0 /
+        NULLIF(baseline_median_capped_watch_time_pct, 0), 4
+    ) AS median_watch_time_change_pct
+
+FROM
+    interval_engagement_baseline
+
+ORDER BY
+    interval_order;
+
+-- Relative to exposures occurring within five minutes, the 12+ hour interval exhibited a 36.65% increase in click rate, an 82.19% increase in long-view rate and 
+--  a 97.59% increase in average capped watch time. 
+-- Substantial engagement improvements were already observed within the 5-30 minute interval. 
+-- Relative median watch-time changes were undefined due to zero-valued baseline.
+
+-- 3.3.1 Zero Playback Distribution Across Exposure Intervals 
+
+-- Are shorter creator exposure intervals associated with a higher proportion of zero-playback interactions?
+-- Playback rates are calculated using eligible watch-time interactions to maintain consistency with watch-time metrics
+
+WITH playback_distribution AS (
+	SELECT
+		exposure_interval_group,
+		
+		CASE exposure_interval_group
+        WHEN 'Under_5_minutes' THEN 1
+        WHEN '5-30_minutes'    THEN 2
+        WHEN '30mins_2_hours'  THEN 3
+        WHEN '2-6hours'        THEN 4
+        WHEN '6-12hours'       THEN 5
+        WHEN '12+ hours'       THEN 6
+  	  	END AS interval_order,
+
+		COUNT(*) AS
+			total_interactions, 
+
+		COUNT(DISTINCT user_id) AS
+			distinct_users, 
+
+		SUM (watch_time_eligible) AS
+			eligible_interactions,
+
+		COUNT(*) FILTER(
+			WHERE watch_time_eligible = 1
+			AND play_time_ms = 0
+		)AS zero_playback_interactions,
+
+		COUNT(*) FILTER(
+			WHERE watch_time_eligible = 1
+			AND play_time_ms > 0
+		)AS positive_playback_interactions,
+		(PERCENTILE_CONT(0.50) WITHIN GROUP(
+			ORDER BY watch_time_ratio_capped
+	     )) :: NUMERIC * 100.0 AS
+		median_capped_watch_time_pct
+		
+
+FROM 
+	interactions_with_engagement_features
+WHERE
+	daily_creator_exposure_number > 1
+GROUP BY 
+	exposure_interval_group
+ORDER BY 
+	interval_order
+)
+
+SELECT 
+	*,
+	ROUND(
+		zero_playback_interactions * 100.0 /
+			NULLIF(eligible_interactions, 0), 4
+	)AS zero_playback_rate_pct, 
+	ROUND(
+		positive_playback_interactions * 100.0 /
+			NULLIF(eligible_interactions, 0), 4
+	)AS zero_playback_rate_pct,
+	median_capped_watch_time_pct
+	
+FROM
+	playback_distribution;
+
+-- The under-five-minute interval recorded a zero-playback rate of 56.03%, explaining its zero median watch-time ratio.
+-- Zero playback declined by 29.10 percentage points within the 5-30 minute interval and remained below 29% across all subsequent exposure intervals.
+
+-- 3.4 Secondary Engagement Across Creator Exposure Intervals
+
+-- How do secondary engagement metrics, negative feedbacka and playback behaviour vary across creator exposure intervals?
+
+CREATE OR REPLACE VIEW secondary_engagement_by_exposure_interval AS
+SELECT
+	exposure_interval_group,
+	CASE exposure_interval_group
+        WHEN 'Under_5_minutes' THEN 1
+        WHEN '5-30_minutes'    THEN 2
+        WHEN '30mins_2_hours'  THEN 3
+        WHEN '2-6hours'        THEN 4
+        WHEN '6-12hours'       THEN 5
+        WHEN '12+ hours'       THEN 6
+  	  	END AS interval_order,
+
+	-- Grouping and sample size
+    COUNT(*) AS
+        total_interactions,
+
+    COUNT(DISTINCT (
+        user_id, author_id, interaction_date, time_ms
+    )) AS distinct_exposure_occasions,
+
+    COUNT(DISTINCT user_id) AS
+        distinct_users,
+
+    COUNT(DISTINCT author_id) AS
+        distinct_creators,
+
+    SUM(watch_time_eligible) AS
+        eligible_interactions,
+
+    -- Positive engagement metrics
+    AVG(is_like) * 100.0 AS
+        like_rate_pct,
+
+    AVG(is_follow) * 100.0 AS
+        follow_rate_pct,
+
+    AVG(is_comment) * 100.0 AS
+        comment_rate_pct,
+
+    AVG(is_forward) * 100.0 AS
+        forward_rate_pct,
+
+    AVG(is_profile_enter) * 100.0 AS
+        profile_entry_rate_pct,
+
+    -- Negative engagement metrics
+    SUM(is_hate) AS
+        total_negative_feedback,
+
+    AVG(is_hate) * 100.0 AS
+        negative_feedback_rate_pct,
+
+    -- Playback behaviour metrics
+    AVG(is_excess_playback) * 100.0 AS
+        excess_playback_rate_pct,
+
+    COUNT(*) FILTER (
+        WHERE watch_time_eligible = 1
+        AND play_time_ms = 0
+    ) * 100.0 /
+    NULLIF(SUM(watch_time_eligible), 0) AS
+        zero_playback_rate_pct
+
+FROM
+    interactions_with_engagement_features
+
+WHERE
+    daily_creator_exposure_number > 1
+
+GROUP BY
+    exposure_interval_group;
+
+
+
+-- Displaying query
+SELECT
+    exposure_interval_group,
+    interval_order,
+    total_interactions,
+    distinct_exposure_occasions,
+    distinct_users,
+    distinct_creators,
+    eligible_interactions,
+
+    -- Positive engagement metrics
+    ROUND(like_rate_pct, 4) AS
+        like_rate_pct,
+
+    ROUND(follow_rate_pct, 4) AS
+        follow_rate_pct,
+
+    ROUND(comment_rate_pct, 4) AS
+        comment_rate_pct,
+
+    ROUND(forward_rate_pct, 4) AS
+        forward_rate_pct,
+
+    ROUND(profile_entry_rate_pct, 4) AS
+        profile_entry_rate_pct,
+
+    -- Negative engagement metrics
+    total_negative_feedback,
+
+    ROUND(negative_feedback_rate_pct, 4) AS
+        negative_feedback_rate_pct,
+
+    -- Playback behaviour metrics
+    ROUND(excess_playback_rate_pct, 4) AS
+        excess_playback_rate_pct,
+
+    ROUND(zero_playback_rate_pct, 4) AS
+        zero_playback_rate_pct
+
+FROM
+    secondary_engagement_by_exposure_interval
+
+ORDER BY
+    interval_order;
+
+-- Excess playback increased consistently from 7.55% to 16.09% across successive exposure intervals.
+-- Like, comment and profile entry rates generally increased with longer exposure intervals.
+-- Negative feedback exhibited a nonlinear relationship, peaking at 0.3282% within the 30-minute-to-2-hour interval.
+
+
+-- 3.5 Secondary Engagement Changes Relative to the Shortest Exposure Interval
+
+-- How do secondary engagement metrics and playback behaviours change relative to repeated creator exposures occuring within five minutes?
+
+WITH interval_secondary_engagement_baseline AS (
+    SELECT
+        *,
+        FIRST_VALUE(like_rate_pct) OVER interval_window AS
+            baseline_like_rate_pct,
+
+        FIRST_VALUE(follow_rate_pct) OVER interval_window AS
+            baseline_follow_rate_pct,
+
+        FIRST_VALUE(comment_rate_pct) OVER interval_window AS
+            baseline_comment_rate_pct,
+
+        FIRST_VALUE(forward_rate_pct) OVER interval_window AS
+            baseline_forward_rate_pct,
+
+        FIRST_VALUE(profile_entry_rate_pct) OVER interval_window AS
+            baseline_profile_entry_rate_pct,
+
+        FIRST_VALUE(negative_feedback_rate_pct) OVER interval_window AS
+            baseline_negative_feedback_rate_pct,
+
+        FIRST_VALUE(excess_playback_rate_pct) OVER interval_window AS
+            baseline_excess_playback_rate_pct,
+
+        FIRST_VALUE(zero_playback_rate_pct) OVER interval_window AS
+            baseline_zero_playback_rate_pct
+
+    FROM
+        secondary_engagement_by_exposure_interval
+
+    WINDOW interval_window AS (
+        ORDER BY interval_order
+    )
+)
+
+SELECT
+    -- Grouping and sample size
+    exposure_interval_group,
+    interval_order,
+    total_interactions,
+    distinct_users,
+    eligible_interactions,
+
+    ROUND(
+        eligible_interactions * 100.0 /
+        NULLIF(total_interactions, 0), 4
+    ) AS watch_time_eligibility_pct,
+
+    total_negative_feedback,
+
+    -- Like rate
+    ROUND(
+        like_rate_pct, 4
+    ) AS like_rate_pct,
+    ROUND(
+        like_rate_pct - baseline_like_rate_pct, 4
+    ) AS like_rate_change_pp,
+    ROUND(
+        (like_rate_pct - baseline_like_rate_pct) * 100.0 /
+        NULLIF(baseline_like_rate_pct, 0), 4
+    ) AS like_rate_change_pct,
+
+    -- Follow rate
+    ROUND(
+        follow_rate_pct, 4
+    ) AS follow_rate_pct,
+    ROUND(
+        follow_rate_pct - baseline_follow_rate_pct, 4
+    ) AS follow_rate_change_pp,
+    ROUND(
+        (follow_rate_pct - baseline_follow_rate_pct) * 100.0 /
+        NULLIF(baseline_follow_rate_pct, 0), 4
+    ) AS follow_rate_change_pct,
+
+    -- Comment rate
+    ROUND(
+        comment_rate_pct, 4
+    ) AS comment_rate_pct,
+    ROUND(
+        comment_rate_pct - baseline_comment_rate_pct, 4
+    ) AS comment_rate_change_pp,
+    ROUND(
+        (comment_rate_pct - baseline_comment_rate_pct) * 100.0 /
+        NULLIF(baseline_comment_rate_pct, 0), 4
+    ) AS comment_rate_change_pct,
+
+    -- Forward rate
+    ROUND(
+        forward_rate_pct, 4
+    ) AS forward_rate_pct,
+    ROUND(
+        forward_rate_pct - baseline_forward_rate_pct, 4
+    ) AS forward_rate_change_pp,
+    ROUND(
+        (forward_rate_pct - baseline_forward_rate_pct) * 100.0 /
+        NULLIF(baseline_forward_rate_pct, 0), 4
+    ) AS forward_rate_change_pct,
+
+    -- Profile entry rate
+    ROUND(
+        profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_pct,
+    ROUND(
+        profile_entry_rate_pct - baseline_profile_entry_rate_pct, 4
+    ) AS profile_entry_rate_change_pp,
+    ROUND(
+        (profile_entry_rate_pct - baseline_profile_entry_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_profile_entry_rate_pct, 0), 4
+    ) AS profile_entry_rate_change_pct,
+
+    -- Negative feedback rate
+    ROUND(
+        negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_pct,
+    ROUND(
+        negative_feedback_rate_pct - baseline_negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_change_pp,
+    ROUND(
+        (negative_feedback_rate_pct - baseline_negative_feedback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_negative_feedback_rate_pct, 0), 4
+    ) AS negative_feedback_rate_change_pct,
+
+    -- Excess playback rate
+    ROUND(
+        excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_pct,
+    ROUND(
+        excess_playback_rate_pct - baseline_excess_playback_rate_pct, 4
+    ) AS excess_playback_rate_change_pp,
+    ROUND(
+        (excess_playback_rate_pct - baseline_excess_playback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_excess_playback_rate_pct, 0), 4
+    ) AS excess_playback_rate_change_pct,
+
+    -- Zero playback rate
+    ROUND(
+        zero_playback_rate_pct, 4
+    ) AS zero_playback_rate_pct,
+    ROUND(
+        zero_playback_rate_pct - baseline_zero_playback_rate_pct, 4
+    ) AS zero_playback_rate_change_pp,
+    ROUND(
+        (zero_playback_rate_pct - baseline_zero_playback_rate_pct)
+        * 100.0 /
+        NULLIF(baseline_zero_playback_rate_pct, 0), 4
+    ) AS zero_playback_rate_change_pct
+
+FROM
+    interval_secondary_engagement_baseline
+
+ORDER BY
+    interval_order;
+
+-- Relative to the shortest exposure interval, the 12+ hour interval exhibited a 113.27% increase in excess playback and a 55.40% decrease in zero playback.
+-- Negative feedback peaked within the 30-minute-to-2-hour interval, increasing by 66.75% relative to baseline, before declining across subsequent intervals.
+-- Follow rates remained below baseline across all longer exposure intervals. 
+
+
+-- Analytical hypothesis: 
+
+-- The nonlinear relationship between exposure intervals and negative feedback may partially reflect differences in recommendation surface composition and user intent.
+-- Repeated creator exposure may produce different engagement responses depending on the context in whhich content is encountered. 
+
+-- This hypothesis will be investigated through subsequent surface-specific exposure interval analysis. 
+
+
+-- 3.6 Recommendation Surface Composition Across Exposure Intervals
+
+-- Does recommendation surface composition vary across exposure intervals, potentially contributing to the nonlinear relationship between exposure timing and negative feedback?
+-- Surface representation within each interval is compared with its overall share of repeated-exposure interactions.
+
+
+WITH interval_surface_distribution AS (
+    SELECT
+        exposure_interval_group,
+
+        CASE exposure_interval_group
+            WHEN 'Under_5_minutes' THEN 1
+            WHEN '5-30_minutes'    THEN 2
+            WHEN '30mins_2_hours'  THEN 3
+            WHEN '2-6hours'        THEN 4
+            WHEN '6-12hours'       THEN 5
+            WHEN '12+ hours'       THEN 6
+        END AS interval_order,
+
+        tab,
+
+        COUNT(*) AS
+            total_interactions,
+
+        COUNT(DISTINCT user_id) AS
+            distinct_users,
+
+        COUNT(DISTINCT author_id) AS
+            distinct_creators,
+
+        SUM(COUNT(*)) OVER (
+            PARTITION BY exposure_interval_group
+        ) AS total_interval_interactions,
+
+        COUNT(*) * 100.0 /
+        NULLIF(
+            SUM(COUNT(*)) OVER (
+                PARTITION BY exposure_interval_group
+            ), 0
+        ) AS surface_share_pct,
+
+        SUM(COUNT(*)) OVER (
+            PARTITION BY tab
+        ) * 100.0 /
+        NULLIF(
+            SUM(COUNT(*)) OVER (), 0
+        ) AS overall_surface_share_pct
+
+    FROM
+        interactions_with_engagement_features
+
+    WHERE
+        daily_creator_exposure_number > 1
+        AND tab IS NOT NULL
+
+    GROUP BY
+        exposure_interval_group,
+        tab
+)
+
+SELECT
+    exposure_interval_group,
+    interval_order,
+    tab,
+    total_interactions,
+    distinct_users,
+    distinct_creators,
+    total_interval_interactions,
+
+    ROUND(
+        surface_share_pct, 4
+    ) AS surface_share_pct,
+
+    ROUND(
+        overall_surface_share_pct, 4
+    ) AS overall_surface_share_pct,
+
+    ROUND(
+        surface_share_pct - overall_surface_share_pct, 4
+    ) AS surface_share_gap_pp
+
+FROM
+    interval_surface_distribution
+
+ORDER BY
+    interval_order,
+    surface_share_pct DESC;
+
+-- Tab 0 was substantially overrepresented within the under-five-minute interval, accounting for 47.96% of interactions compared with its overall share of 26.70%.
+-- Within the 30-minute-to-2-hour interval, Tab 0 exceeded its overall representation by only 0.35 percentage points. 
+-- Further within-surface analysis is required to investigate the observed negative feedback and zero-playback patterns. 
+
+-- 3.6.1 Contribution of Recommendation Surfaces to Negative Feedback Across Exposure Intervals
+
+-- Do certain recommendation surfaces contribute disproportionately to negative feedback within specific creator exposure intervals?
+
+
+WITH interval_surface_feedback_totals AS (
+    SELECT
+        exposure_interval_group,
+
+        CASE exposure_interval_group
+            WHEN 'Under_5_minutes' THEN 1
+            WHEN '5-30_minutes'    THEN 2
+            WHEN '30mins_2_hours'  THEN 3
+            WHEN '2-6hours'        THEN 4
+            WHEN '6-12hours'       THEN 5
+            WHEN '12+ hours'       THEN 6
+        END AS interval_order,
+
+        tab,
+
+        COUNT(*) AS
+            total_interactions,
+
+        COUNT(DISTINCT user_id) AS
+            distinct_users,
+
+        SUM(is_hate) AS
+            total_negative_feedback,
+
+        AVG(is_hate) * 100.0 AS
+            negative_feedback_rate_pct,
+
+        SUM(COUNT(*)) OVER interval_window AS
+            total_interval_interactions,
+
+        SUM(SUM(is_hate)) OVER interval_window AS
+            total_interval_negative_feedback
+
+    FROM
+        interactions_with_engagement_features
+
+    WHERE
+        daily_creator_exposure_number > 1
+        AND tab IS NOT NULL
+
+    GROUP BY
+        exposure_interval_group,
+        tab
+
+    WINDOW interval_window AS (
+        PARTITION BY exposure_interval_group
+    )
+),
+
+interval_surface_feedback_shares AS (
+    SELECT
+        *,
+
+        total_interactions * 100.0 /
+        NULLIF(total_interval_interactions, 0) AS
+            interaction_share_pct,
+
+        total_negative_feedback * 100.0 /
+        NULLIF(total_interval_negative_feedback, 0) AS
+            negative_feedback_share_pct
+
+    FROM
+        interval_surface_feedback_totals
+)
+
+SELECT
+    exposure_interval_group,
+    interval_order,
+    tab,
+    total_interactions,
+    distinct_users,
+    total_interval_interactions,
+    total_negative_feedback,
+    total_interval_negative_feedback,
+
+    ROUND(
+        negative_feedback_rate_pct, 4
+    ) AS negative_feedback_rate_pct,
+
+    ROUND(
+        interaction_share_pct, 4
+    ) AS interaction_share_pct,
+
+    ROUND(
+        negative_feedback_share_pct, 4
+    ) AS negative_feedback_share_pct,
+
+    ROUND(
+        negative_feedback_share_pct - interaction_share_pct, 4
+    ) AS negative_feedback_share_gap_pp
+
+FROM
+    interval_surface_feedback_shares
+
+ORDER BY
+    interval_order,
+    negative_feedback_share_pct DESC,
+    tab;
