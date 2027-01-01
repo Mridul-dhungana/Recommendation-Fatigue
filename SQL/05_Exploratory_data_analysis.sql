@@ -1507,17 +1507,6 @@ FROM
 
 -- This will help assess whether exposure timing provides additional insight into potential recommendation fatigue beyond exposure frequency alone.
 
--- ========================================================================================================================================================
--- 3. Engagement Analysis Across Creator Exposure Intervals
--- ========================================================================================================================================================
-
--- This section investigates the relationship between the time elapsed since the previous same-day creator exposure and subsequent user engagement.
--- First exposures are excluded because they have no preceding same-day creator exposure from which to calculate an interval
-
--- 3.1 Distribution of Repeated Creator Exposure Intervals
-
---  How are repeated creator exposures distributed across different time intervals?
-
 -- ============================================================================
 -- 3. Engagement Analysis Across Creator Exposure Intervals
 -- ============================================================================
@@ -2364,3 +2353,493 @@ ORDER BY
     interval_order,
     negative_feedback_share_pct DESC,
     tab;
+
+-- Tab 0 accounted for 714 of 752 negative feedback events within the 30-minute-to-2-hour interval, representing 94.95% of negative feedback despite accounting for only 27.05% of interaction.
+-- The negative feedback rate within Tab 0 itself peaked at 1.1519% during the same interval, indicating that surface composition alone cannot explain that pattern. 
+
+-- 3.6.2 Within-Surface Engagement Across Creator Exposure Intervals 
+
+-- Do engagement, negative feedback and playback patterns across exposure intervals persist within individual recommendation surfaces?
+-- Particular attention is given to zero playback within five minutes and negative feedback within 30 minutes to two hours. 
+
+
+CREATE OR REPLACE VIEW engagement_by_surface_interval AS
+
+SELECT
+    exposure_interval_group,
+
+    CASE exposure_interval_group
+        WHEN 'Under_5_minutes' THEN 1
+        WHEN '5-30_minutes'    THEN 2
+        WHEN '30mins_2_hours'  THEN 3
+        WHEN '2-6hours'        THEN 4
+        WHEN '6-12hours'       THEN 5
+        WHEN '12+ hours'       THEN 6
+    END AS interval_order,
+
+    tab,
+
+    -- Grouping and sample size
+    COUNT(*) AS
+        total_interactions,
+
+    COUNT(DISTINCT (
+        user_id, author_id, interaction_date, time_ms
+    )) AS distinct_exposure_occasions,
+
+    COUNT(DISTINCT user_id) AS
+        distinct_users,
+
+    COUNT(DISTINCT author_id) AS
+        distinct_creators,
+
+    SUM(watch_time_eligible) AS
+        eligible_interactions,
+
+    AVG(watch_time_eligible) * 100.0 AS
+        watch_time_eligibility_pct,
+
+    -- Primary engagement metrics
+    AVG(is_click) * 100.0 AS
+        click_rate_pct,
+
+    AVG(long_view) * 100.0 AS
+        long_view_rate_pct,
+
+    AVG(watch_time_ratio_capped) * 100.0 AS
+        avg_capped_watch_time_pct,
+
+    (PERCENTILE_CONT(0.50) WITHIN GROUP (
+        ORDER BY watch_time_ratio_capped
+    ))::NUMERIC * 100.0 AS
+        median_capped_watch_time_pct,
+
+    -- Negative feedback metrics
+    SUM(is_hate) AS
+        total_negative_feedback,
+
+    AVG(is_hate) * 100.0 AS
+        negative_feedback_rate_pct,
+
+    -- Playback behaviour metrics
+    COUNT(*) FILTER (
+        WHERE watch_time_eligible = 1
+        AND play_time_ms = 0
+    ) AS zero_playback_interactions,
+
+    COUNT(*) FILTER (
+        WHERE watch_time_eligible = 1
+        AND play_time_ms = 0
+    ) * 100.0 /
+    NULLIF(SUM(watch_time_eligible), 0) AS
+        zero_playback_rate_pct,
+
+    AVG(is_excess_playback) * 100.0 AS
+        excess_playback_rate_pct
+
+FROM
+    interactions_with_engagement_features
+
+WHERE
+    daily_creator_exposure_number > 1
+    AND tab IS NOT NULL
+
+GROUP BY
+    exposure_interval_group,
+    tab;
+
+
+SELECT
+    tab,
+    exposure_interval_group,
+    interval_order,
+    total_interactions,
+    distinct_exposure_occasions,
+    distinct_users,
+    distinct_creators,
+    eligible_interactions,
+
+    ROUND(watch_time_eligibility_pct, 4) AS
+        watch_time_eligibility_pct,
+
+    -- Primary engagement metrics
+    ROUND(click_rate_pct, 4) AS
+        click_rate_pct,
+
+    ROUND(long_view_rate_pct, 4) AS
+        long_view_rate_pct,
+
+    ROUND(avg_capped_watch_time_pct, 4) AS
+        avg_capped_watch_time_pct,
+
+    ROUND(median_capped_watch_time_pct, 4) AS
+        median_capped_watch_time_pct,
+
+    -- Negative feedback metrics
+    total_negative_feedback,
+
+    ROUND(negative_feedback_rate_pct, 4) AS
+        negative_feedback_rate_pct,
+
+    -- Playback behaviour metrics
+    zero_playback_interactions,
+
+    ROUND(zero_playback_rate_pct, 4) AS
+        zero_playback_rate_pct,
+
+    ROUND(excess_playback_rate_pct, 4) AS
+        excess_playback_rate_pct
+
+FROM
+    engagement_by_surface_interval
+
+ORDER BY
+    tab,
+    interval_order;
+
+-- Tab 0 exhibited consistently high zero-playback rates across all exposure intervals and contributed 74.90% of zero-playback interactions within five minutes. 
+-- Average capped watch time increased consistently across successive exposure intervals within Tabs 1 and 4. 
+-- The negative feedback peak within the 30-minute-to-2-hour interval reamined particularly concentrated within Tab 0. 
+
+
+-- 3.6.3 Surface-Standarized Zero Playback Comparison
+
+-- To what extent can differences in recommendation surface composition account  for the elevated zero-playback rate observed within five mintes?
+-- Direct standarization is applied using the eligible interaction distribution of the 5-30 mibute interval as the reference population.
+
+WITH reference_surface_weights AS(
+	SELECT 
+		tab, 
+		
+		eligible_interactions AS
+			reference_eligible_interactions, 
+		
+		SUM(eligible_interactions) OVER() AS
+			total_reference_eligible_interactions, 
+
+		COUNT(*) OVER() AS
+			reference_surface_count,
+
+		eligible_interactions * 1.0 / 
+		 NULLIF (SUM(eligible_interactions) OVER(), 0
+		) AS reference_surface_weight
+
+	FROM 
+		engagement_by_surface_interval
+
+	WHERE
+		exposure_interval_group = '5-30_minutes'
+		AND eligible_interactions > 0
+),
+
+weighted_playback_rates AS(
+	SELECT
+		e.exposure_interval_group,
+		e.interval_order, 
+		e.tab,
+		e.eligible_interactions, 
+		e.zero_playback_interactions, 
+		e.zero_playback_rate_pct, 
+		r.reference_surface_count, 
+		r.reference_surface_weight,
+
+		e.zero_playback_rate_pct * 
+			r.reference_surface_weight AS
+		weighted_zero_playback_rate
+
+	FROM 
+		engagement_by_surface_interval AS e
+	LEFT JOIN
+		reference_surface_weights as r
+	ON
+		e.tab= r.tab
+
+	WHERE
+		e.exposure_interval_group IN (
+			'Under_5_minutes',
+			'5-30_minutes'
+		)
+		AND e.eligible_interactions > 0
+),
+standardized_playback_rates AS(
+	SELECT
+        exposure_interval_group,
+        interval_order,
+
+        COUNT(DISTINCT tab) AS
+            distinct_surfaces,
+
+        SUM(eligible_interactions) AS
+            eligible_interactions,
+
+        SUM(zero_playback_interactions) AS
+            zero_playback_interactions,
+
+        SUM(zero_playback_interactions) * 100.0 /
+        NULLIF(
+            SUM(eligible_interactions), 0
+        ) AS observed_zero_playback_rate_pct,
+
+		CASE 
+			WHEN COUNT(weighted_zero_playback_rate)= 
+				MAX(reference_surface_count)
+			THEN SUM(weighted_zero_playback_rate)
+		END AS standardized_zero_playback_rate_pct
+
+	FROM 
+		weighted_playback_rates
+	GROUP BY 
+		exposure_interval_group,
+		interval_order
+)
+
+SELECT
+	exposure_interval_group,
+    interval_order,
+    distinct_surfaces,
+    eligible_interactions,
+    zero_playback_interactions,
+
+    ROUND(
+        observed_zero_playback_rate_pct, 4
+    ) AS observed_zero_playback_rate_pct,
+
+    ROUND(
+        standardized_zero_playback_rate_pct, 4
+    ) AS standardized_zero_playback_rate_pct,
+
+    ROUND(
+        observed_zero_playback_rate_pct -
+        standardized_zero_playback_rate_pct, 4
+    ) AS surface_composition_gap_pp
+
+FROM
+    standardized_playback_rates
+
+ORDER BY
+    interval_order;
+
+-- The observed zero-playback gap between the two shortest exposure intervals was 29.10 percentage points.
+-- After standardizing recommendation surface composition, the gap declined to 1.72 percentage points, representing a reduction of approximately 94.10%.
+-- This suggests that differences in recommendation surface composition account for much of the observed zero-playback disparity under the selected reference distribution.
+
+
+-- 3.7 Exposure Frequency Composition Across Exposure Intervals
+
+-- Are shorter exposure intervals disproportionately associated with higher daily creator exposure frequencies?
+
+-- Exposure frequency representation within each interval is compared with its overall distribution across repeated created interactions. 
+
+WITH interval_frequency_distribution AS (
+    SELECT
+        exposure_interval_group,
+
+        CASE exposure_interval_group
+            WHEN 'Under_5_minutes' THEN 1
+            WHEN '5-30_minutes'    THEN 2
+            WHEN '30mins_2_hours'  THEN 3
+            WHEN '2-6hours'        THEN 4
+            WHEN '6-12hours'       THEN 5
+            WHEN '12+ hours'       THEN 6
+        END AS interval_order,
+
+        daily_creator_exposure_group,
+
+        MIN(daily_creator_exposure_number) AS
+            exposure_order,
+
+        -- Sample size
+        COUNT(*) AS
+            total_interactions,
+
+        COUNT(DISTINCT (
+            user_id, author_id, interaction_date, time_ms
+        )) AS distinct_exposure_occasions,
+
+        COUNT(DISTINCT user_id) AS
+            distinct_users,
+
+        COUNT(DISTINCT author_id) AS
+            distinct_creators,
+
+        -- Total interactions within each interval
+        SUM(COUNT(*)) OVER interval_window AS
+            total_interval_interactions,
+
+        -- Exposure frequency share within each interval
+        COUNT(*) * 100.0 /
+        NULLIF(
+            SUM(COUNT(*)) OVER interval_window, 0
+        ) AS exposure_group_share_pct,
+
+        -- Overall exposure frequency share
+        SUM(COUNT(*)) OVER (
+            PARTITION BY daily_creator_exposure_group
+        ) * 100.0 /
+        NULLIF(
+            SUM(COUNT(*)) OVER (), 0
+        ) AS overall_exposure_group_share_pct
+
+    FROM
+        interactions_with_engagement_features
+
+    WHERE
+        daily_creator_exposure_number > 1
+
+    GROUP BY
+        exposure_interval_group,
+        daily_creator_exposure_group
+
+    WINDOW interval_window AS (
+        PARTITION BY exposure_interval_group
+    )
+)
+
+SELECT
+    exposure_interval_group,
+    interval_order,
+    daily_creator_exposure_group,
+    exposure_order,
+    total_interactions,
+    distinct_exposure_occasions,
+    distinct_users,
+    distinct_creators,
+    total_interval_interactions,
+
+    ROUND(
+        exposure_group_share_pct, 4
+    ) AS exposure_group_share_pct,
+
+    ROUND(
+        overall_exposure_group_share_pct, 4
+    ) AS overall_exposure_group_share_pct,
+
+    ROUND(
+        exposure_group_share_pct -
+        overall_exposure_group_share_pct, 4
+    ) AS exposure_group_share_gap_pp
+
+FROM
+    interval_frequency_distribution
+
+ORDER BY
+    interval_order,
+    exposure_order;
+
+-- Higher-frequency creator exposures were disproportionately represented within shorter exposure intervals.
+-- Sixth and subsequent exposure accounted for 8.88% of interactions within five minutes, compared with 0.20% within 12+ hour interval.
+-- The daily exposure reset may partially contribute to this relationship and should be considered during combined frequency and interval analysis.
+
+
+-- 3.8 Consolidated Findings and Interpretation
+----------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- 3.8.1 Distribution of Creator Exposure Intervals
+-- -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- The analysis examined 990,643 repeated interaction records representing 990,144 distinct creator exposure occasions.
+-- Approximately 49.73% of repeated interactions occurred between 30 minutes and 6 hours after the preceding exposure.
+-- The 2-6 hour interval accounted for the largest proportion of repeated interactions (26.60%), while exposures occurring within five minutes accounted for 3.95%.
+
+
+-- 3.8.2 Primary Engagement Patterns
+-- -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Click rates, long-view rates and average capped watch time increased consistently across successive exposure intervals.
+
+-- Compared with exposures occurring within five minutes,the 12+ hour interval exhibited:
+
+-- A 36.65% increase in click rate.
+-- An 82.19% increase in long-view rate.
+-- A 97.59% increase in average capped watch time.
+-- Median capped watch time increased from 0.00% within five minutes to 9.11% within the 12+ hour interval.
+
+-- These findings indicate a positive aggregate association between exposure spacing and content consumption.
+
+
+-- 3.8.3 Secondary Engagement and Playback Behavior
+-- -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Like, comment and profile entry rates generally increased with longer exposure intervals.
+
+-- Within the 12+ hour interval, relative to exposures occurring within five minutes:
+-- Like rate increased by 50.42%.
+-- Comment rate increased by 49.93%.
+-- Profile entry rate increased by 68.43%.
+-- Excess playback rate increased by 113.27%.
+
+-- Follow rates remained below the shortest-interval baseline across all subsequent exposure intervals.
+
+-- Negative feedback exhibited a nonlinear relationship, peaking within the 30-minute-to-2-hour interval at 0.3282%,
+-- representing a 66.75% increase relative to baseline.
+
+
+-- 3.8.4 Recommendation Surface Composition
+-- -------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Recommendation surface composition varied considerably across exposure intervals.
+-- Tab 0 accounted for 47.96% of interactions occurring within five minutes, compared with its overall share of 26.70% across repeated interactions.
+-- Within the 30-minute-to-2-hour interval, Tab 0 accounted for 27.05% of interactions but 94.95% of negative feedback.
+-- The negative feedback rate within Tab 0 itself peaked at 1.1519% during the same interval.
+-- These findings suggest that the aggregate negative feedback peak was largely concentrated within Tab 0 and could not be explained by changes in its interaction share alone.
+
+
+-- 3.8.5 Within-Surface Engagement Patterns
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Average capped watch time increased consistently across successive exposure intervals within Tabs 1 and 4.
+-- Within Tab 1, average capped watch time increased from 27.57% to 40.51% between the shortest and longest intervals.
+-- Within Tab 4, the corresponding increase was from 30.00% to 45.82%.
+-- Tab 0 exhibited consistently high zero-playback rates, ranging from approximately 87.82% to 90.47%.
+-- The relationship between exposure spacing and engagement therefore varied across recommendation surfaces.
+
+
+-- 3.8.6 Surface-Standardized Zero Playback Analysis
+---------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- The observed zero-playback rate declined from 56.03% within five minutes to 26.93% within the 5-30 minute interval, representing a gap of 29.10 percentage points.
+-- Direct standardization was applied using the eligible interaction distribution of the 5-30 minute interval as the reference population.
+-- Following standardization, the estimated zero-playback rate for exposures within five minutes declined to 28.65%.
+-- The difference between the two intervals decreased from 29.10 to 1.72 percentage points, representing a 94.10% reduction in the observed gap.
+-- Under the selected reference distribution, differences in recommendation surface composition accounted for much of the observed zero-playback disparity.
+
+-- 3.8.7 Exposure Frequency Composition
+-- ----------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Higher-frequency creator exposures were disproportionately represented within shorter exposure intervals.
+-- Sixth and subsequent daily creator exposures accounted for 8.88% of interactions within five minutes, compared with 0.20% within the 12+ hour interval.
+-- Conversely, second exposures accounted for 90.10% of interactions within the 12+ hour interval.
+-- The observed association between exposure spacing and engagement may therefore partially reflect differences in exposure frequency composition.
+
+-- 3.8.8 Analytical Limitations
+-- ---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Daily exposure boundaries:
+-- Exposure intervals were calculated within the same calendar day. 
+-- Cross-day creator exposures were excluded, and longer intervals were structurally less compatible with high daily exposure frequencies.
+
+-- Recommendation context:
+-- Numerical tab identifiers do not establish specific interface functionality or underlying user intent.
+
+-- Playback interpretation:
+-- Zero playback cannot be assumed to represent deliberate content rejection, and excess playback does not necessarily indicate intentional rewatching.
+
+-- Standardization:
+-- Direct standardization adjusted for recommendation surface composition using the selected reference distribution.
+-- Other differences in user, creator and content characteristics remain unaccounted for.
+
+-- Sample size:
+-- Certain combinations of long exposure intervals and high exposure frequencies contained very few observations,limiting the reliability of detailed comparisons.
+
+-- Causal interpretation:
+-- The observed relationships are descriptive and do not establish that increasing exposure spacing directly improves engagement or prevents recommendation fatigue.
+
+
+-- 3.8.9 Implications for Subsequent Analysis
+--  ---------------------------------------------------------------------------------------------------------------------------------------------------------
+
+-- Longer exposure intervals were generally associated with stronger consumption engagement, including within major recommendation surfaces.
+-- However, recommendation surface composition and exposure frequency both varied across exposure intervals.
+-- Subsequent analysis will examine the combined relationship  between creator exposure frequency, exposure spacing and user engagement.
+-- Particular attention will be given to whether longer exposure intervals are associated with weaker engagement deterioration at comparable exposure frequencies.
+-- These findings will inform hypotheses for potential creator exposure limits and recommendation cooldown strategies that could be evaluated experimentally.
